@@ -17,7 +17,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { sql, qx, enTransaccion } from '@/lib/db'
 import { usuarioActual } from '@/lib/usuario'
-import type { ProductoPOS } from '@/lib/types'
+import type { Lote, ProductoPOS } from '@/lib/types'
 
 // Los tipos van sin `export` a propósito: un archivo 'use server' sólo
 // puede exportar funciones async. Se usan en las firmas de abajo, así que
@@ -65,6 +65,47 @@ export async function buscarProductosTraslado(
     [texto, origenId, 12]
   )
 
+  if (error) return { productos: [], error: error.message }
+  return { productos: data }
+}
+
+// Lo que el alta necesita de cada producto para pintarlo como partida.
+interface ProductoEnOrigen {
+  producto_id: string
+  nombre: string | null
+  nombre_comercial: string | null
+  nombre_generico: string | null
+  existencia: number
+  lotes: Lote[]
+}
+
+/**
+ * Para la carga desde Excel/XML (punto 7): los productos ya identificados,
+ * con su existencia y sus lotes EN LA PLAZA DE ORIGEN, igual que los
+ * devuelve el buscador.
+ */
+export async function productosParaTraslado(
+  ids: string[],
+  origenId: string,
+): Promise<{ productos: ProductoEnOrigen[]; error?: string }> {
+  const unicos = Array.from(new Set((ids ?? []).filter(Boolean)))
+  if (!origenId || unicos.length === 0) return { productos: [] }
+
+  const { data, error } = await sql<ProductoEnOrigen>(
+    `select p.id as producto_id, p.nombre, p.nombre_comercial, p.nombre_generico,
+            coalesce((select sum(i.existencia) from inventario i
+                       where i.producto_id = p.id and i.sucursal_id = $2::uuid), 0)::float8 as existencia,
+            coalesce((select jsonb_agg(jsonb_build_object(
+                               'lote', i.lote, 'caducidad', i.caducidad,
+                               'ubicacion', i.ubicacion, 'existencia', i.existencia)
+                             order by i.caducidad asc nulls last)
+                        from inventario i
+                       where i.producto_id = p.id and i.sucursal_id = $2::uuid
+                         and coalesce(i.existencia, 0) > 0), '[]'::jsonb) as lotes
+       from productos p
+      where p.id = any($1::uuid[])`,
+    [unicos, origenId]
+  )
   if (error) return { productos: [], error: error.message }
   return { productos: data }
 }

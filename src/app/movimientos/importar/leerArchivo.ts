@@ -254,7 +254,11 @@ function leerXml(xml: string, rfcsPropios: string[]): ArchivoMov {
 // ---------------------------------------------------------------- entrada --
 
 export async function leerArchivoMov(file: File, rfcsPropios: string[]): Promise<ArchivoMov> {
-  if (/\.xml$/i.test(file.name) || file.type.includes('xml')) {
+  // Por la extensión, o por el tipo exacto. Ojo: el tipo de un .xlsx
+  // (application/vnd.openxmlformats-…) también contiene "xml".
+  const esXml = /\.xml$/i.test(file.name) ||
+    (!/\.(xlsx|xls|xlsm|csv)$/i.test(file.name) && /^(text|application)\/xml$/i.test(file.type))
+  if (esXml) {
     return leerXml(await file.text(), rfcsPropios)
   }
   const libro = XLSX.read(await file.arrayBuffer())

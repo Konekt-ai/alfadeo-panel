@@ -29,6 +29,8 @@ import { nombreProducto, formatDia } from '@/lib/utils'
 import type { Lote, ProductoPOS } from '@/lib/types'
 import { buscarProductosTraslado, crearTraslado } from '../acciones'
 import { useEsEscritorio } from '@/lib/useEsEscritorio'
+import CargarDesdeArchivo, { type PartidaArchivo } from './CargarDesdeArchivo'
+import type { DatosCfdi } from '../../movimientos/importar/leerArchivo'
 
 interface Plaza {
   id: string
@@ -150,6 +152,28 @@ export default function TrasladoForm({
         },
       ]
     })
+  }
+
+  // Partidas que vienen del Excel o XML: si el producto ya estaba, se suma.
+  const agregarVarias = (nuevas: PartidaArchivo[]) => {
+    setPartidas(prev => {
+      const lista = [...prev]
+      for (const n of nuevas) {
+        const i = lista.findIndex(x => x.producto_id === n.producto_id)
+        if (i >= 0) {
+          lista[i] = { ...lista[i], cantidad: (Number(lista[i].cantidad) || 0) + n.cantidad }
+        } else {
+          lista.push({ key: siguienteKey++, ...n })
+        }
+      }
+      return lista
+    })
+  }
+
+  // La factura del envío queda anotada en las notas, si no se escribió otra cosa.
+  const anotarFactura = (cfdi: DatosCfdi) => {
+    const ref = [cfdi.serie, cfdi.folio].filter(Boolean).join('-') || cfdi.uuid
+    if (ref) setNotas(prev => prev.trim() ? prev : `Factura ${ref}`)
   }
 
   const cambiarCantidad = (key: number, valor: number) => {
@@ -349,6 +373,13 @@ export default function TrasladoForm({
             </button>
           </div>
 
+          <CargarDesdeArchivo
+            key={origenId}
+            origenId={origenId}
+            alAgregar={agregarVarias}
+            alLeerFactura={anotarFactura}
+          />
+
           {sinResultados && (
             <p className="mt-3 text-sm text-gray-500">
               Sin resultados para “{q}”.
@@ -428,7 +459,7 @@ export default function TrasladoForm({
               {partidas.length === 0 && (
                 <tr>
                   <td colSpan={4} className="text-center py-20 text-gray-400 text-base">
-                    Busca un producto arriba para agregarlo al traslado.
+                    Busca un producto arriba o carga un Excel o XML.
                   </td>
                 </tr>
               )}
@@ -483,7 +514,7 @@ export default function TrasladoForm({
         <div className="lg:hidden divide-y divide-gray-100">
           {partidas.length === 0 && (
             <p className="text-center py-12 px-4 text-gray-400 text-base">
-              Busca un producto arriba para agregarlo al traslado.
+              Busca un producto arriba o carga un Excel o XML.
             </p>
           )}
           {partidas.map(p => {
