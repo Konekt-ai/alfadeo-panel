@@ -3,8 +3,9 @@ import { notFound } from 'next/navigation'
 import { sql, uno, faltaMigracion } from '@/lib/db'
 import { pesos, formatDia, formatDate, cobranzaLabel, cobranzaColor, formaPagoLabel } from '@/lib/utils'
 import type { VentaCobranza, VentaItem, Pago, Lote } from '@/lib/types'
-import { ArrowLeftIcon, DocumentTextIcon } from '@heroicons/react/20/solid'
+import { ArrowLeftIcon, ArrowDownTrayIcon, DocumentTextIcon, ExclamationTriangleIcon } from '@heroicons/react/20/solid'
 import AccionesVenta from './AccionesVenta'
+import { facturaParaAspel } from '../aspel'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +23,7 @@ const CANALES: Record<string, string> = {
 export default async function VentaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
 
-  const [ventaRes, itemsRes, pagosRes, facturaRes] = await Promise.all([
+  const [ventaRes, itemsRes, pagosRes, facturaRes, aspelRes] = await Promise.all([
     uno<VentaCobranza>(`select * from v_ventas_cobranza where venta_id = $1::uuid`, [id]),
     sql<VentaItem>(`select * from venta_items where venta_id = $1::uuid order by posicion`, [id]),
     sql<Pago>(`select * from pagos where venta_id = $1::uuid order by fecha desc`, [id]),
@@ -31,8 +32,11 @@ export default async function VentaPage({ params }: { params: Promise<{ id: stri
     uno<{ factura_serie: string | null; factura_folio: string | null; facturado_en: string | null }>(
       `select factura_serie, factura_folio, facturado_en from ventas where id = $1::uuid`, [id]
     ),
+    // Lo que va a la factura de Aspel ADM (punto 12).
+    facturaParaAspel(id),
   ])
   const factura = facturaRes.data
+  const aspel = aspelRes.data
 
   // Si la vista todavía no existe es que falta la migración; se distingue de
   // "la venta no existe" para no mandar un 404 engañoso.
@@ -168,18 +172,64 @@ export default async function VentaPage({ params }: { params: Promise<{ id: stri
                 {dato('Folio fiscal', <span className="font-mono text-sm break-all">{venta.factura_uuid}</span>)}
               </div>
             ) : (
-              <p className="text-base text-gray-500">
-                Sin factura registrada.
-                {venta.requiere_factura && (
-                  <span className="text-amber-700 font-medium"> El cliente la pidió.</span>
+              <>
+                <p className="text-base text-gray-500">
+                  Sin factura registrada.
+                  {venta.requiere_factura && (
+                    <span className="text-amber-700 font-medium"> El cliente la pidió.</span>
+                  )}
+                  {/* Grajes y otros facturan con su propio sistema (minuta 36). */}
+                  {venta.factura_externa && (
+                    <span className="block mt-1 text-sm text-gray-500">
+                      Este cliente factura con {venta.factura_externa}.
+                    </span>
+                  )}
+                </p>
+
+                {/* Punto 12: lo que hay que poner en la factura de Aspel ADM,
+                    para no recapturar. La referencia se guarda al subir el
+                    XML timbrado (Registrar factura). */}
+                {aspel && venta.estado !== 'cancelada' && (
+                  <div className="mt-4 pt-4 border-t border-gray-100">
+                    <h3 className="text-base font-semibold text-gray-900">Para facturar en Aspel</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3">
+                      {dato('Cliente', <>
+                        <span className="font-mono text-sm">{aspel.receptor_rfc || '—'}</span>
+                        <span className="block">{aspel.receptor_razon || '—'}</span>
+                      </>)}
+                      {dato('Pago', <>
+                        <span className="block">{aspel.forma_pago}</span>
+                        <span className="block text-sm text-gray-600">{aspel.metodo_pago}</span>
+                      </>)}
+                    </div>
+                    {aspel.publico_general && (
+                      <p className="text-sm text-gray-500 mt-3">
+                        Venta de mostrador: se factura a Público en general.
+                      </p>
+                    )}
+                    {aspel.faltantes.length > 0 && (
+                      <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800 space-y-1">
+                        {aspel.faltantes.map(t => (
+                          <p key={t} className="flex items-start gap-1.5">
+                            <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5" /> {t}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    <a
+                      href={`/ventas/${venta.venta_id}/aspel`}
+                      className="mt-4 w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 border border-gray-300 text-gray-700 text-base font-medium rounded-lg hover:bg-gray-50 transition-colors"
+                    >
+                      <ArrowDownTrayIcon className="w-5 h-5 text-gray-400" />
+                      Descargar Excel para Aspel
+                    </a>
+                    <p className="text-sm text-gray-500 mt-2">
+                      Trae cliente, forma de pago y las partidas con lote y caducidad. Con eso se hace la factura en
+                      Aspel ADM; luego sube aquí el XML timbrado en <strong>Registrar factura</strong> y la venta queda facturada.
+                    </p>
+                  </div>
                 )}
-                {/* Grajes y otros facturan con su propio sistema (minuta 36). */}
-                {venta.factura_externa && (
-                  <span className="block mt-1 text-sm text-gray-500">
-                    Este cliente factura con {venta.factura_externa}.
-                  </span>
-                )}
-              </p>
+              </>
             )}
           </div>
 

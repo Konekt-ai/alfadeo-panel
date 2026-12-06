@@ -44,7 +44,7 @@ export default function AccionesVenta({
 
   // Factura. Si el cliente factura con su propio sistema, ese es el que se
   // propone: es el caso de Grajes con Contalink (minuta 36). Si no, Aspel:
-  // las facturas se timbran en Aspel FACTURE.
+  // las facturas se timbran en Aspel ADM.
   const [emisor, setEmisor] = useState(facturaExterna ?? 'aspel')
   const [archivoXml, setArchivoXml] = useState<string | null>(null)
   const [serie, setSerie] = useState('')
