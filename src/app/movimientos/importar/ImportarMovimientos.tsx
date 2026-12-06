@@ -116,11 +116,16 @@ export default function ImportarMovimientos({
     }
 
     // Un producto que no existe sólo se puede dar de alta en una entrada;
-    // sacar algo que no está en el catálogo no tiene sentido.
+    // sacar algo que no está en el catálogo no tiene sentido. Si se parece a
+    // uno del catálogo no se propone darlo de alta: alguien tiene que decir
+    // si es ese (las facturas de DIFARMER no traen código de barras y sus
+    // nombres casi nunca pasan del 75%; darlos de alta solos duplicaría el
+    // catálogo).
     const inicial: Record<number, string> = {}
     mapa.forEach((e, indice) => {
       const tipo = tipoDe(filas[indice])
-      inicial[indice] = e.producto_id ?? (e.match === 'nuevo' && tipo === 'entrada' ? NUEVO : '')
+      const sinParecido = e.match === 'nuevo' && e.candidatos.length === 0
+      inicial[indice] = e.producto_id ?? (sinParecido && tipo === 'entrada' ? NUEVO : '')
     })
 
     const h = await huellaDe(archivo!, filas.filter(seCarga).map(f => ({ ...f, tipo: tipoDe(f) })), plazaId)
@@ -389,7 +394,10 @@ export default function ImportarMovimientos({
                           </div>
                         ) : (
                           <div className="space-y-1.5">
-                            <span className={`text-sm font-medium px-2 py-0.5 rounded-md ${COLOR_MATCH[ev.match]}`}>{LABEL_MATCH[ev.match]}</span>
+                            {/* "Nuevo" pero con parecidos: se revisa como un dudoso. */}
+                            <span className={`text-sm font-medium px-2 py-0.5 rounded-md ${COLOR_MATCH[ev.match === 'nuevo' && ev.candidatos.length ? 'ambiguo' : ev.match]}`}>
+                              {ev.match === 'nuevo' && ev.candidatos.length ? 'Se parece: revisa' : LABEL_MATCH[ev.match]}
+                            </span>
                             <select value={d ?? ''} onChange={e => setDecisiones(x => ({ ...x, [i]: e.target.value }))}
                               className={`${select} text-sm py-2 ${d === '' ? 'border-red-300' : ''}`}>
                               {d === '' && <option value="">— Elige qué producto es —</option>}

@@ -128,7 +128,9 @@ export default function CargarExistencias({
     const inicial: Record<number, Decision> = {}
     mapa.forEach((e, indice) => {
       inicial[indice] = e.producto_id
-        ?? (e.match === 'nuevo' ? NUEVO : filas[indice].piezas === 0 ? OMITIR : '')
+        // Si se parece a uno del catálogo, se elige a mano: darlo de alta
+        // solo duplicaría el producto.
+        ?? (e.match === 'nuevo' && e.candidatos.length === 0 ? NUEVO : filas[indice].piezas === 0 ? OMITIR : '')
     })
     setEvaluados(mapa)
     setDecisiones(inicial)
@@ -387,8 +389,9 @@ export default function CargarExistencias({
                           </div>
                         ) : (
                           <div className="space-y-1.5">
-                            <span className={`text-sm font-medium px-2 py-0.5 rounded-md ${COLOR_MATCH[ev.match]}`}>
-                              {LABEL_MATCH[ev.match]}
+                            {/* "Nuevo" pero con parecidos: se revisa como un dudoso. */}
+                            <span className={`text-sm font-medium px-2 py-0.5 rounded-md ${COLOR_MATCH[ev.match === 'nuevo' && ev.candidatos.length ? 'ambiguo' : ev.match]}`}>
+                              {ev.match === 'nuevo' && ev.candidatos.length ? 'Se parece: revisa' : LABEL_MATCH[ev.match]}
                             </span>
                             <select
                               value={d ?? ''}

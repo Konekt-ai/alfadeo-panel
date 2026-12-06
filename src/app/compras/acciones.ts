@@ -113,7 +113,8 @@ async function ligarConcepto(c: CfdiConcepto, sucursalId: string): Promise<Parti
     clave_prov: c.no_identificacion,
     codigo_barras: null,
     cantidad: c.cantidad,
-    costo_unitario: c.valor_unitario,
+    // Ya con el descuento del renglón: es lo que se pagó por pieza.
+    costo_unitario: c.costo_neto,
     tasa_iva: c.tasa_iva,
     producto_id: null,
     producto_nombre: null,

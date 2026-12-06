@@ -30,6 +30,12 @@ export interface CfdiConcepto {
   valor_unitario: number
   importe: number
   descuento: number
+  /**
+   * Lo que de verdad cuesta cada pieza: (importe − descuento) ÷ cantidad.
+   * Hay proveedores (DIFARMER) que descuentan renglón por renglón; con el
+   * valor unitario solo, el costo y el total de la compra salen inflados.
+   */
+  costo_neto: number
   /** Clave del impuesto trasladado: '002' es IVA. */
   impuesto: string | null
   /** 'Tasa' | 'Cuota' | 'Exento' */
@@ -144,6 +150,14 @@ function conceptoDesde(a: Atributos): CfdiConcepto {
     ? valorUnitario
     : (cantidadFinal > 0 ? importe / cantidadFinal : 0)
 
+  const importeFinal = importe > 0 ? importe : cantidadFinal * valorFinal
+  const descuento = Math.min(Math.max(numero(a, 'Descuento', 0), 0), importeFinal)
+  // Cuatro decimales: al multiplicar por la cantidad y redondear a centavos
+  // vuelve a dar el importe de la factura.
+  const costoNeto = cantidadFinal > 0
+    ? Math.round(((importeFinal - descuento) / cantidadFinal) * 10000) / 10000
+    : valorFinal
+
   return {
     clave_prod_serv: texto(a, 'ClaveProdServ'),
     no_identificacion: texto(a, 'NoIdentificacion'),
@@ -151,8 +165,9 @@ function conceptoDesde(a: Atributos): CfdiConcepto {
     cantidad: cantidadFinal,
     unidad: texto(a, 'Unidad') ?? texto(a, 'ClaveUnidad'),
     valor_unitario: valorFinal,
-    importe: importe > 0 ? importe : cantidadFinal * valorFinal,
-    descuento: numero(a, 'Descuento', 0),
+    importe: importeFinal,
+    descuento,
+    costo_neto: costoNeto,
     impuesto: null,
     tipo_factor: null,
     tasa_iva: 0,

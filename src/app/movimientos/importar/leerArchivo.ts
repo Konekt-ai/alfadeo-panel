@@ -231,7 +231,7 @@ function leerXml(xml: string, rfcsPropios: string[]): ArchivoMov {
       caducidad: null,
       cantidad: c.cantidad,
       ubicacion: null,
-      costo: c.valor_unitario || null,
+      costo: c.costo_neto || null,
       motivo: `Factura ${referencia || cfdi.uuid || ''}`.trim(),
       avisos,
       error: c.cantidad > 0 ? null : 'El concepto no trae cantidad.',
