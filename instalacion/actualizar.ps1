@@ -66,7 +66,29 @@ if ($LASTEXITCODE -ne 0) { throw "No se pudo alcanzar GitHub. Revisa la salida a
 
 $despues = (& $GIT rev-parse origin/main).Trim()
 
+# Cambios a la base (carpeta migraciones\). Corre en un proceso aparte con
+# el script del repo, que despues del reset ya es el nuevo. Si falla se
+# detiene todo ANTES de compilar: el panel sigue con la version anterior.
+function Invoke-Migraciones {
+  $script = Join-Path $PANEL "instalacion\aplicar-migraciones.ps1"
+  if (-not (Test-Path $script)) { return }
+  $previo = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Raiz $Raiz
+    $codigo = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previo
+  }
+  if ($codigo -ne 0) {
+    throw "Una migracion fallo (arriba dice cual). El panel sigue corriendo con la version anterior."
+  }
+}
+
 if ($antes -eq $despues -and -not $Forzar) {
+  # Sin codigo nuevo puede haber migraciones pendientes: la primera vez que
+  # llega este paso, la actualizacion anterior corrio con el script viejo.
+  Invoke-Migraciones
   Write-Output "ya esta al dia. No se toco nada."
   Write-Output "(usa -Forzar si quieres recompilar de todos modos)"
   exit 0
@@ -90,6 +112,8 @@ if ($sucio) {
 & $GIT reset --hard origin/main -q
 if ($LASTEXITCODE -ne 0) { throw "No se pudo alinear con origin/main." }
 Write-Output ("actualizado a: " + (& $GIT rev-parse --short HEAD) + "  " + (& $GIT log -1 --pretty=%s))
+
+Invoke-Migraciones
 
 # ---------------------------------------------------------------- armar ---
 # Solo se reinstala si cambio el lockfile. Lo normal es que un cambio sea

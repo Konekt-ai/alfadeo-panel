@@ -13,6 +13,7 @@ import { UBICACIONES } from '@/lib/constantes'
 import { formatDia, formatDate, nombreProducto } from '@/lib/utils'
 import type { EstadoTraslado } from '@/lib/types'
 import { enviarTrasladoAccion, recibirTrasladoAccion, cancelarTrasladoAccion } from '../acciones'
+import FacturacionTraslado from './FacturacionTraslado'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,6 +67,14 @@ interface TrasladoDetalle {
   usuario: string | null
   notas: string | null
   created_at: string
+  facturado: boolean | null
+  factura_uuid: string | null
+  factura_serie: string | null
+  factura_folio: string | null
+  factura_fecha: string | null
+  factura_emisor_rfc: string | null
+  factura_receptor_rfc: string | null
+  factura_total: number | null
   traslado_items: ItemFila[]
 }
 
@@ -114,6 +123,9 @@ export default async function TrasladoDetallePage({
       `select t.id, t.folio, t.origen_id, t.destino_id, t.estado, t.paqueteria,
               t.guia, t.fecha_envio, t.fecha_estimada, t.fecha_recepcion,
               t.usuario, t.notas, t.created_at,
+              t.facturado, t.factura_uuid, t.factura_serie, t.factura_folio,
+              t.factura_fecha::text as factura_fecha, t.factura_emisor_rfc,
+              t.factura_receptor_rfc, t.factura_total::float8 as factura_total,
               coalesce((
                 select json_agg(json_build_object(
                          'id', ti.id, 'producto_id', ti.producto_id,
@@ -276,6 +288,21 @@ export default async function TrasladoDetallePage({
           </div>
         )}
       </div>
+
+      <FacturacionTraslado
+        trasladoId={t.id}
+        estado={t.estado}
+        facturado={t.facturado}
+        factura={t.factura_uuid ? {
+          uuid: t.factura_uuid,
+          serie: t.factura_serie,
+          folio: t.factura_folio,
+          fecha: t.factura_fecha,
+          emisor_rfc: t.factura_emisor_rfc,
+          receptor_rfc: t.factura_receptor_rfc,
+          total: t.factura_total,
+        } : null}
+      />
 
       {/* Partidas */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-6">

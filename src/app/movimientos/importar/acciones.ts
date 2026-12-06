@@ -63,16 +63,18 @@ async function revisar(huella: string, uuid: string | null): Promise<Revision> {
       `select 'compra' as donde, folio from compras where lower(factura_uuid::text) = lower($1)
        union all
        select 'venta', folio from ventas where lower(factura_uuid::text) = lower($1)
+       union all
+       select 'traslado', folio from traslados where lower(factura_uuid) = lower($1)
        limit 1`,
       [uuid]
     )
     if (doc) {
-      return {
-        aplicado: null,
-        bloqueo: doc.donde === 'compra'
-          ? `Esta factura ya entró al inventario por la compra ${doc.folio ?? ''}. Cargarla aquí metería las piezas dos veces.`
-          : `Esta es la factura de la venta ${doc.folio ?? ''}: sus piezas ya salieron al vender. Cargarla aquí las sacaría dos veces.`,
+      const bloqueo: Record<string, string> = {
+        compra: `Esta factura ya entró al inventario por la compra ${doc.folio ?? ''}. Cargarla aquí metería las piezas dos veces.`,
+        venta: `Esta es la factura de la venta ${doc.folio ?? ''}: sus piezas ya salieron al vender. Cargarla aquí las sacaría dos veces.`,
+        traslado: `Esta es la factura del traslado ${doc.folio ?? ''}: esas piezas ya se movieron con el traslado. Cargarla aquí las movería dos veces.`,
       }
+      return { aplicado: null, bloqueo: bloqueo[doc.donde] }
     }
   }
 

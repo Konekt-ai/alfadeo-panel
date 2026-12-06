@@ -122,6 +122,7 @@ if ($ultimo) {
 }
 
 & "$PSScriptRoot\verificar-base.ps1" -Raiz $cfg.Raiz
+try { & "$PSScriptRoot\aplicar-migraciones.ps1" -Raiz $cfg.Raiz -Revisar } catch { Write-Output ("  migraciones  no se pudo revisar: " + $_) }
 
 Write-Output ""
 Write-Output "--- COMANDOS ---"

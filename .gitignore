@@ -17,6 +17,9 @@ tsconfig.tsbuildinfo
 # No sube al repo: describe tablas, columnas y relaciones de la operación.
 # Los .sql viven fuera del repositorio (ver PENDIENTES.md, sección "Base de datos").
 *.sql
+# Excepcion: los CAMBIOS posteriores al esquema base si viajan en el repo,
+# para que "actualizar" los aplique solo (instalacion\aplicar-migraciones.ps1).
+!migraciones/*.sql
 
 # Sistema y logs
 .DS_Store

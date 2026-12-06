@@ -54,7 +54,8 @@ export default function CargarDesdeArchivo({
 }: {
   origenId: string
   alAgregar: (partidas: PartidaArchivo[]) => void
-  alLeerFactura: (cfdi: DatosCfdi) => void
+  /** El archivo era el XML de una factura: sus datos y el XML tal cual. */
+  alLeerFactura: (cfdi: DatosCfdi, xml: string) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [leyendo, setLeyendo] = useState(false)
@@ -134,7 +135,7 @@ export default function CargarDesdeArchivo({
 
       const partidas = await comoPartidas(pedidos)
       if (partidas.length) alAgregar(partidas)
-      if (leido.cfdi) alLeerFactura(leido.cfdi)
+      if (leido.cfdi) alLeerFactura(leido.cfdi, await archivo.text())
 
       setPendientes(dudosos)
       setResumen({

@@ -130,6 +130,12 @@ if ($fallo) {
   exit 1
 }
 
+# ------------------------------------------------------- migraciones -----
+# Los cambios posteriores al esquema base (carpeta migraciones\ del repo).
+Write-Output ""
+& "$PSScriptRoot\aplicar-migraciones.ps1" -Raiz $Raiz
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
 # --------------------------------------------------------- verificar -----
 Write-Output ""
 & "$PSScriptRoot\verificar-base.ps1" -Raiz $Raiz

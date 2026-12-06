@@ -15,9 +15,10 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { sql, qx, enTransaccion } from '@/lib/db'
+import { sql, qx, uno, enTransaccion } from '@/lib/db'
 import { usuarioActual } from '@/lib/usuario'
 import type { Lote, ProductoPOS } from '@/lib/types'
+import { parsearCFDI } from '../compras/cfdi'
 
 // Los tipos van sin `export` a propósito: un archivo 'use server' sólo
 // puede exportar funciones async. Se usan en las firmas de abajo, así que
@@ -39,13 +40,127 @@ interface DatosTraslado {
   notas: string
   enviar_ahora: boolean
   partidas: PartidaTraslado[]
+  /** Punto 6: ¿la mercancía viaja facturada? */
+  facturado: boolean
+  /** El XML de la factura, si viaja facturada y ya se tiene. */
+  factura_xml?: string | null
+  /** La persona confirmó una factura que no cuadra con las plazas. */
+  aunque_no_cuadre?: boolean
 }
 
 type ResultadoTraslado =
   // `aviso` = el traslado sí se creó, pero el envío inmediato falló
   // (por ejemplo, existencia insuficiente). Queda en borrador.
   | { ok: true; id: string; folio: string | null; aviso?: string }
-  | { ok: false; error: string }
+  // `revisar` = la factura no cuadra con las plazas; se puede confirmar.
+  | { ok: false; error: string; revisar?: boolean }
+
+// ------------------------------------------------------------ factura ---
+
+const UUID_CFDI = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+interface FacturaTraslado {
+  uuid: string
+  serie: string | null
+  folio: string | null
+  fecha: string | null
+  emisor_rfc: string | null
+  receptor_rfc: string | null
+  total: number
+}
+
+/**
+ * Lee y valida la factura de un traslado (puntos 6 y 9). Rechaza lo que no
+ * se puede ligar (sin timbre, UUID ya usado en otro documento) y pide
+ * confirmar lo que se ve raro: que no la haya emitido la plaza que envía o
+ * que no vaya a nombre de la que recibe.
+ */
+async function leerFacturaTraslado(input: {
+  xml: string
+  trasladoId: string | null
+  origenId: string
+  destinoId: string
+  aunque?: boolean
+}): Promise<{ factura: FacturaTraslado } | { error: string; revisar?: boolean }> {
+  let cfdi
+  try {
+    cfdi = parsearCFDI(input.xml)
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+  if (!cfdi.uuid || !UUID_CFDI.test(cfdi.uuid)) {
+    return { error: 'El XML no trae timbre fiscal: es una factura sin timbrar o un borrador. Sube el XML ya timbrado.' }
+  }
+
+  // Un UUID es una sola factura: si ya movió inventario por otro lado,
+  // ligarla aquí lo contaría dos veces.
+  const { data: dup, error } = await uno<{ donde: string; folio: string | null }>(
+    `select 'traslado' as donde, folio from traslados
+      where upper(factura_uuid) = upper($1) and ($2::uuid is null or id <> $2::uuid)
+     union all
+     select 'venta', folio from ventas where upper(factura_uuid::text) = upper($1)
+     union all
+     select 'compra', folio from compras where upper(factura_uuid::text) = upper($1)
+     union all
+     (select 'importacion', null from movimientos_inventario
+       where motivo like '%[' || upper($1) || ']%' limit 1)
+     limit 1`,
+    [cfdi.uuid, input.trasladoId]
+  )
+  if (error) return { error: error.message }
+  if (dup) {
+    const donde: Record<string, string> = {
+      traslado: `ya está ligada al traslado ${dup.folio ?? ''}`,
+      venta: `es la factura de la venta ${dup.folio ?? ''}`,
+      compra: `ya entró por la compra ${dup.folio ?? ''}`,
+      importacion: 'ya se cargó en Movimientos > Importar',
+    }
+    return { error: `Esa factura ${donde[dup.donde] ?? 'ya se usó'}. Una factura no se liga dos veces.` }
+  }
+
+  if (!input.aunque) {
+    const { data: plazas } = await sql<{ id: string; nombre: string; rfc: string | null }>(
+      `select id, nombre, rfc from sucursales where id = any($1::uuid[])`,
+      [[input.origenId, input.destinoId]]
+    )
+    const origen = plazas.find(p => p.id === input.origenId)
+    const destino = plazas.find(p => p.id === input.destinoId)
+    const emisor = (cfdi.emisor_rfc ?? '').toUpperCase()
+    const receptor = (cfdi.receptor_rfc ?? '').toUpperCase()
+    const raro: string[] = []
+    if (origen?.rfc && emisor && emisor !== origen.rfc.trim().toUpperCase()) {
+      raro.push(`la emitió ${cfdi.emisor_nombre ?? emisor} (RFC ${emisor}), no ${origen.nombre} (RFC ${origen.rfc})`)
+    }
+    if (destino?.rfc && receptor && receptor !== destino.rfc.trim().toUpperCase()) {
+      raro.push(`va a nombre de ${cfdi.receptor_nombre ?? receptor} (RFC ${receptor}), no de ${destino.nombre} (RFC ${destino.rfc})`)
+    }
+    if (raro.length) {
+      return { error: `La factura ${raro.join(' y ')}. ¿Es la factura correcta?`, revisar: true }
+    }
+  }
+
+  return {
+    factura: {
+      uuid: cfdi.uuid.toUpperCase(),
+      serie: cfdi.serie,
+      folio: cfdi.folio,
+      fecha: cfdi.fecha,
+      emisor_rfc: cfdi.emisor_rfc,
+      receptor_rfc: cfdi.receptor_rfc,
+      total: Number(cfdi.total) || 0,
+    },
+  }
+}
+
+// La fecha del CFDI viene sin zona, en hora local (GDL y MTY, misma zona
+// que CDMX).
+const SET_FACTURA = `
+  factura_uuid = $2, factura_serie = $3, factura_folio = $4,
+  factura_fecha = coalesce($5::timestamp at time zone 'America/Mexico_City', now()),
+  factura_emisor_rfc = $6, factura_receptor_rfc = $7, factura_total = $8`
+
+const parametrosFactura = (f: FacturaTraslado) =>
+  [f.uuid, f.serie, f.folio, f.fecha, f.emisor_rfc, f.receptor_rfc, f.total]
 
 /**
  * Buscador de producto del alta. Usa el mismo RPC que el punto de venta,
@@ -133,6 +248,22 @@ export async function crearTraslado(datos: DatosTraslado): Promise<ResultadoTras
   if (partidas.length === 0) {
     return { ok: false, error: 'Agrega al menos una partida con cantidad mayor a cero.' }
   }
+  if (typeof datos.facturado !== 'boolean') {
+    return { ok: false, error: 'Indica si la mercancía viaja facturada o sin facturar.' }
+  }
+
+  let factura: FacturaTraslado | null = null
+  if (datos.facturado && datos.factura_xml) {
+    const r = await leerFacturaTraslado({
+      xml: datos.factura_xml,
+      trasladoId: null,
+      origenId: datos.origen_id,
+      destinoId: datos.destino_id,
+      aunque: datos.aunque_no_cuadre,
+    })
+    if ('error' in r) return { ok: false, error: r.error, revisar: r.revisar }
+    factura = r.factura
+  }
 
   // Folio, encabezado y partidas en UNA transacción: si algo truena no
   // queda un traslado vacío con folio consumido. Antes había que borrar el
@@ -150,8 +281,8 @@ export async function crearTraslado(datos: DatosTraslado): Promise<ResultadoTras
 
       const [cab] = await ejecutar<{ id: string; folio: string | null }>(
         `insert into traslados (folio, origen_id, destino_id, estado,
-                                paqueteria, guia, fecha_estimada, usuario, notas)
-         values ($1, $2::uuid, $3::uuid, 'borrador', $4, $5, $6::date, $7, $8)
+                                paqueteria, guia, fecha_estimada, usuario, notas, facturado)
+         values ($1, $2::uuid, $3::uuid, 'borrador', $4, $5, $6::date, $7, $8, $9)
          returning id, folio`,
         [
           folio,
@@ -162,8 +293,16 @@ export async function crearTraslado(datos: DatosTraslado): Promise<ResultadoTras
           datos.fecha_estimada || null,
           usuario,
           datos.notas?.trim() || null,
+          datos.facturado,
         ]
       )
+
+      if (factura) {
+        await ejecutar(
+          `update traslados set ${SET_FACTURA} where id = $1::uuid`,
+          [cab.id, ...parametrosFactura(factura)]
+        )
+      }
 
       // unnest en vez de un insert por partida: un solo viaje a la base.
       await ejecutar(
@@ -207,6 +346,87 @@ export async function crearTraslado(datos: DatosTraslado): Promise<ResultadoTras
     folio: folioNuevo,
     aviso,
   }
+}
+
+/**
+ * Desde el detalle (punto 6): cambiar si viaja facturado, ligar o cambiar
+ * su factura, o quitarla. Si viaja facturado o no sólo se puede cambiar
+ * antes de recibirlo: al recibir, la mercancía entra al destino con esa
+ * condición. La factura se puede ligar después, porque a veces llega tarde.
+ */
+export async function guardarFacturacionTraslado(input: {
+  trasladoId: string
+  facturado: boolean
+  xml?: string | null
+  quitarFactura?: boolean
+  aunqueNoCuadre?: boolean
+}): Promise<{ ok: true } | { ok: false; error: string; revisar?: boolean }> {
+  const { data: t, error } = await uno<{
+    estado: string
+    facturado: boolean | null
+    origen_id: string
+    destino_id: string
+  }>(
+    `select estado, facturado, origen_id, destino_id from traslados where id = $1::uuid`,
+    [input.trasladoId]
+  )
+  if (error) return { ok: false, error: error.message }
+  if (!t) return { ok: false, error: 'Ese traslado ya no existe.' }
+  if (t.estado === 'cancelado') return { ok: false, error: 'El traslado está cancelado.' }
+  if (typeof input.facturado !== 'boolean') {
+    return { ok: false, error: 'Indica si la mercancía viaja facturada o sin facturar.' }
+  }
+  if (t.facturado !== input.facturado && t.estado === 'recibido') {
+    return {
+      ok: false,
+      error: 'El traslado ya se recibió: la mercancía entró con la condición que tenía. Ya no se puede cambiar.',
+    }
+  }
+
+  let factura: FacturaTraslado | null = null
+  if (input.facturado && input.xml) {
+    const r = await leerFacturaTraslado({
+      xml: input.xml,
+      trasladoId: input.trasladoId,
+      origenId: t.origen_id,
+      destinoId: t.destino_id,
+      aunque: input.aunqueNoCuadre,
+    })
+    if ('error' in r) return { ok: false, error: r.error, revisar: r.revisar }
+    factura = r.factura
+  }
+
+  // Sin facturar no lleva factura: se limpia. Igual si se pidió quitarla.
+  const limpiar = !input.facturado || input.quitarFactura
+  try {
+    if (factura) {
+      await qx(
+        `update traslados set facturado = true, ${SET_FACTURA} where id = $1::uuid`,
+        [input.trasladoId, ...parametrosFactura(factura)]
+      )
+    } else {
+      await qx(
+        `update traslados
+            set facturado = $2,
+                factura_uuid = case when $3 then null else factura_uuid end,
+                factura_serie = case when $3 then null else factura_serie end,
+                factura_folio = case when $3 then null else factura_folio end,
+                factura_fecha = case when $3 then null else factura_fecha end,
+                factura_emisor_rfc = case when $3 then null else factura_emisor_rfc end,
+                factura_receptor_rfc = case when $3 then null else factura_receptor_rfc end,
+                factura_total = case when $3 then null else factura_total end
+          where id = $1::uuid`,
+        [input.trasladoId, input.facturado, !!limpiar]
+      )
+    }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+
+  revalidatePath('/traslados')
+  revalidatePath(`/traslados/${input.trasladoId}`)
+  revalidatePath('/movimientos')
+  return { ok: true }
 }
 
 /**

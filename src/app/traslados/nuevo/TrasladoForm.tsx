@@ -14,7 +14,7 @@ const FALTA_BASE = /relation .* does not exist|function .* does not exist|falta 
 // queda guardado en la partida para que el destino reciba exactamente lo
 // mismo.
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   MagnifyingGlassIcon,
@@ -31,6 +31,7 @@ import { buscarProductosTraslado, crearTraslado } from '../acciones'
 import { useEsEscritorio } from '@/lib/useEsEscritorio'
 import CargarDesdeArchivo, { type PartidaArchivo } from './CargarDesdeArchivo'
 import type { DatosCfdi } from '../../movimientos/importar/leerArchivo'
+import { parsearCFDI } from '../../compras/cfdi'
 
 interface Plaza {
   id: string
@@ -85,6 +86,13 @@ export default function TrasladoForm({
   const [fecha, setFecha] = useState(fechaEstimada)
   const [notas, setNotas] = useState('')
   const [enviarAhora, setEnviarAhora] = useState(false)
+
+  // Punto 6: si viaja facturada se elige a propósito, no hay valor por
+  // omisión. La factura es opcional aquí: se puede ligar después.
+  const [facturado, setFacturado] = useState<boolean | null>(null)
+  const [factura, setFactura] = useState<{ xml: string; datos: DatosCfdi } | null>(null)
+  const [errorFactura, setErrorFactura] = useState<string | null>(null)
+  const inputFactura = useRef<HTMLInputElement>(null)
 
   const [q, setQ] = useState('')
   const [resultados, setResultados] = useState<ProductoPOS[]>([])
@@ -170,10 +178,33 @@ export default function TrasladoForm({
     })
   }
 
-  // La factura del envío queda anotada en las notas, si no se escribió otra cosa.
-  const anotarFactura = (cfdi: DatosCfdi) => {
-    const ref = [cfdi.serie, cfdi.folio].filter(Boolean).join('-') || cfdi.uuid
-    if (ref) setNotas(prev => prev.trim() ? prev : `Factura ${ref}`)
+  // Si los productos vinieron del XML de una factura, esa es la factura del
+  // envío: viaja facturada y queda ligada.
+  const anotarFactura = (cfdi: DatosCfdi, xml: string) => {
+    setFacturado(true)
+    setFactura({ xml, datos: cfdi })
+    setErrorFactura(null)
+  }
+
+  const subirFactura = async (archivo: File) => {
+    setErrorFactura(null)
+    try {
+      const xml = await archivo.text()
+      const c = parsearCFDI(xml)
+      if (!c.uuid) throw new Error('El XML no trae timbre fiscal: sube el XML ya timbrado.')
+      setFactura({
+        xml,
+        datos: {
+          uuid: c.uuid, serie: c.serie, folio: c.folio, fecha: c.fecha,
+          emisor_rfc: c.emisor_rfc, emisor_nombre: c.emisor_nombre,
+          receptor_rfc: c.receptor_rfc, receptor_nombre: c.receptor_nombre, total: c.total,
+        },
+      })
+    } catch (e) {
+      setErrorFactura((e as Error).message)
+    } finally {
+      if (inputFactura.current) inputFactura.current.value = ''
+    }
   }
 
   const cambiarCantidad = (key: number, valor: number) => {
@@ -204,9 +235,13 @@ export default function TrasladoForm({
       setError('Todas las partidas necesitan una cantidad mayor a cero.')
       return
     }
+    if (facturado === null) {
+      setError('Indica si la mercancía viaja facturada o sin facturar.')
+      return
+    }
 
     setGuardando(true)
-    const res = await crearTraslado({
+    const datos = {
       origen_id: origenId,
       destino_id: destinoId,
       paqueteria,
@@ -215,7 +250,14 @@ export default function TrasladoForm({
       notas,
       enviar_ahora: enviarAhora,
       partidas: partidas.map(p => ({ producto_id: p.producto_id, cantidad: Number(p.cantidad) })),
-    })
+      facturado,
+      factura_xml: facturado ? factura?.xml ?? null : null,
+    }
+    let res = await crearTraslado(datos)
+    // La factura no cuadra con las plazas: se pregunta antes de ligarla.
+    if (!res.ok && res.revisar && window.confirm(`${res.error}\n\nAceptar = ligarla de todos modos.`)) {
+      res = await crearTraslado({ ...datos, aunque_no_cuadre: true })
+    }
 
     if (!res.ok) {
       setGuardando(false)
@@ -336,6 +378,84 @@ export default function TrasladoForm({
             siguiente hábil y, si sale viernes, llega el martes. Se puede cambiar a mano.
           </p>
         </div>
+      </div>
+
+      {/* Facturación (punto 6) */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4 sm:p-6">
+        <h2 className="text-base font-semibold text-gray-900">Facturación</h2>
+        <p className="text-sm text-gray-500 mt-1">¿La mercancía viaja facturada?</p>
+        <div className="grid grid-cols-2 gap-3 mt-3 max-w-md">
+          {([true, false] as const).map(valor => (
+            <button
+              key={String(valor)}
+              type="button"
+              onClick={() => { setFacturado(valor); setErrorFactura(null) }}
+              aria-pressed={facturado === valor}
+              className={`px-4 py-3 text-base font-medium rounded-lg border transition-colors ${
+                facturado === valor
+                  ? valor
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                    : 'bg-amber-50 border-amber-400 text-amber-800'
+                  : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              {valor ? 'Facturada' : 'Sin facturar'}
+            </button>
+          ))}
+        </div>
+
+        {facturado && (
+          <div className="mt-4">
+            <input
+              ref={inputFactura}
+              type="file"
+              accept=".xml"
+              className="hidden"
+              onChange={e => {
+                const f = e.target.files?.[0]
+                if (f) void subirFactura(f)
+              }}
+            />
+            {factura ? (
+              <div className="flex items-start justify-between gap-3 bg-emerald-50/60 border border-emerald-100 rounded-lg p-4">
+                <div className="min-w-0 text-base text-gray-700">
+                  <div className="font-semibold text-gray-900">
+                    Factura {[factura.datos.serie, factura.datos.folio].filter(Boolean).join('-') || '—'}
+                  </div>
+                  <div className="text-sm text-gray-600 mt-0.5 break-words">
+                    {factura.datos.emisor_nombre ?? factura.datos.emisor_rfc}
+                    {' → '}
+                    {factura.datos.receptor_nombre ?? factura.datos.receptor_rfc}
+                    {' · '}
+                    {Number(factura.datos.total).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5 font-mono break-all">{factura.datos.uuid}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFactura(null)}
+                  className="shrink-0 inline-flex items-center gap-1 text-sm font-medium text-gray-400 hover:text-red-600"
+                >
+                  <TrashIcon className="w-4 h-4" /> Quitar
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => inputFactura.current?.click()}
+                  className="shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 border border-gray-300 text-gray-700 text-base font-medium rounded-lg hover:bg-gray-50 transition-colors"
+                >
+                  Subir XML de la factura
+                </button>
+                <span className="text-sm text-gray-500">
+                  Opcional: si aún no la tienes, la puedes ligar después desde el traslado.
+                </span>
+              </div>
+            )}
+            {errorFactura && <p className="mt-2 text-sm text-red-600">{errorFactura}</p>}
+          </div>
+        )}
       </div>
 
       {/* Partidas */}

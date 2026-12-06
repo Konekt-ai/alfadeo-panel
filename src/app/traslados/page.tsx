@@ -27,6 +27,8 @@ interface FilaTraslado {
   created_at: string
   num_partidas: number
   total_piezas: number
+  facturado: boolean | null
+  factura: string | null
 }
 
 interface Plaza {
@@ -73,7 +75,9 @@ export default async function TrasladosPage({
   const consulta = sql<FilaTraslado>(
     `select t.id, t.folio, t.origen_id, t.destino_id, t.estado, t.paqueteria,
             t.guia, t.fecha_envio, t.fecha_estimada, t.fecha_recepcion,
-            t.usuario, t.created_at,
+            t.usuario, t.created_at, t.facturado,
+            coalesce(nullif(concat_ws('-', t.factura_serie, t.factura_folio), ''),
+                     left(t.factura_uuid, 8)) as factura,
             (select count(*) from traslado_items ti where ti.traslado_id = t.id)::int
               as num_partidas,
             coalesce((select sum(ti.cantidad) from traslado_items ti
@@ -161,6 +165,15 @@ export default async function TrasladosPage({
       {trasladoLabel(r.estado)}
     </span>
   )
+
+  // Punto 6: si la mercancía viaja facturada, con el folio de su factura.
+  const chipFactura = (r: FilaTraslado) =>
+    r.facturado === null ? null : (
+      <div className={`inline-block text-xs font-semibold px-2 py-0.5 rounded mt-1.5 whitespace-nowrap ${
+        r.facturado ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+        {r.facturado ? `Facturada${r.factura ? ` · ${r.factura}` : ' · sin XML'}` : 'Sin facturar'}
+      </div>
+    )
 
   const sinTraslados = 'Sin traslados todavía.'
 
@@ -279,6 +292,7 @@ export default async function TrasladosPage({
                       {r.estado === 'recibido' && r.fecha_recepcion && (
                         <div className="text-sm text-gray-400 mt-1">{formatDia(r.fecha_recepcion)}</div>
                       )}
+                      <div>{chipFactura(r)}</div>
                     </td>
 
                     <td className="px-5 py-4">
@@ -344,6 +358,7 @@ export default async function TrasladosPage({
                     {r.estado === 'recibido' && r.fecha_recepcion && (
                       <div className="text-sm text-gray-400 mt-1">{formatDia(r.fecha_recepcion)}</div>
                     )}
+                    <div>{chipFactura(r)}</div>
                   </div>
                 </div>
 

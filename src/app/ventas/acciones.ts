@@ -103,10 +103,16 @@ async function facturaYaLigada(uuid: string, ventaId: string): Promise<string | 
      union all
      select 'compra', folio from compras
       where lower(factura_uuid::text) = lower($1)
+     union all
+     select 'traslado', folio from traslados
+      where lower(factura_uuid) = lower($1)
      limit 1`,
     [uuid, ventaId]
   )
   if (!data) return null
+  if (data.donde === 'traslado') {
+    return `Esa factura ya está ligada al traslado ${data.folio ?? 'sin folio'}. Una factura no se liga dos veces.`
+  }
   return data.donde === 'venta'
     ? `Esa factura ya está ligada a la venta ${data.folio ?? 'sin folio'}. Una factura no se liga dos veces.`
     : `Ese UUID es de una factura de proveedor, capturada en la compra ${data.folio ?? 'sin folio'}.`

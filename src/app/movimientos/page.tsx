@@ -10,7 +10,7 @@ import { formatDate, formatDia, movimientoColor, movimientoLabel } from '@/lib/u
 import { listarUsuarios, resolverSucursal, usuarioActual } from '@/lib/usuario'
 import type { Movimiento, TipoMovimiento } from '@/lib/types'
 import NuevoMovimiento from './NuevoMovimiento'
-import { facturacion, COLUMNAS_FACTURA, JOINS_FACTURA, type MovimientoConFactura } from './facturacion'
+import { facturacion, COLUMNAS_FACTURA, JOINS_FACTURA, CONDICION_FACTURA, type MovimientoConFactura } from './facturacion'
 
 export const dynamic = 'force-dynamic'
 
@@ -178,8 +178,8 @@ export default async function MovimientosPage({
   // La condición de factura va DESPUÉS de pegar la venta o compra: antes no
   // se sabe si el movimiento está facturado.
   const filtroFactura =
-    f.factura === 'si' ? 'where coalesce(v.factura_uuid, c.factura_uuid) is not null'
-    : f.factura === 'no' ? 'where (v.id is not null or c.id is not null) and coalesce(v.factura_uuid, c.factura_uuid) is null'
+    f.factura === 'si' ? `where (${CONDICION_FACTURA}) is true`
+    : f.factura === 'no' ? `where (${CONDICION_FACTURA}) is false`
     : ''
 
   // Los filtros se aplican sobre la vista tal cual (subconsulta) y después se
