@@ -10,7 +10,7 @@ import { formatDate, formatDia, movimientoColor, movimientoLabel } from '@/lib/u
 import { listarUsuarios, resolverSucursal, usuarioActual } from '@/lib/usuario'
 import type { Movimiento, TipoMovimiento } from '@/lib/types'
 import NuevoMovimiento from './NuevoMovimiento'
-import { facturacion, COLUMNAS_FACTURA, JOINS_FACTURA, CONDICION_FACTURA, type MovimientoConFactura } from './facturacion'
+import { facturacion, rutaMovimiento, COLUMNAS_FACTURA, JOINS_FACTURA, CONDICION_FACTURA, type MovimientoConFactura } from './facturacion'
 
 export const dynamic = 'force-dynamic'
 
@@ -133,7 +133,7 @@ export default async function MovimientosPage({
     // enlaces "ver los movimientos de esta venta / compra / traslado".
     referencia: params.referencia || undefined,
     // Facturado / no facturado (punto 5). Sólo hay factura en los
-    // movimientos que vienen de una venta o de una compra.
+    // movimientos de una venta, compra, traslado o factura importada.
     factura: params.factura === 'si' || params.factura === 'no' ? params.factura : undefined,
   }
 
@@ -447,18 +447,21 @@ export default async function MovimientosPage({
       {/* Escritorio: tabla. */}
       <div className="hidden lg:block bg-white border border-gray-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-base min-w-[1420px]">
+          <table className="w-full text-base min-w-[1600px]">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/50">
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Fecha</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Tipo</th>
+                {/* De dónde salió y a dónde llegó (punto 8): proveedor → plaza,
+                    plaza → cliente, GDL → MTY. */}
+                <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Origen → destino</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Producto</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Lote</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Cantidad</th>
                 {/* Junto a la cantidad, no al final: en una tabla ancha lo de
                     la derecha queda fuera de la vista. */}
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Facturación</th>
-                <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Existencia</th>
+                <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Antes → quedan</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Motivo</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Plaza</th>
                 <th className="text-left px-5 py-4 text-sm font-semibold text-gray-500 uppercase tracking-wide">Quién</th>
@@ -467,7 +470,7 @@ export default async function MovimientosPage({
             <tbody className="divide-y divide-gray-50">
               {movimientos.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="text-center py-20 text-gray-400 text-base">
+                  <td colSpan={11} className="text-center py-20 text-gray-400 text-base">
                     {sinResultados}
                   </td>
                 </tr>
@@ -480,6 +483,7 @@ export default async function MovimientosPage({
                       {formatDate(m.created_at)}
                     </td>
                     <td className="px-5 py-4">{chipTipo(m)}</td>
+                    <td className="px-5 py-4 min-w-[160px]">{rutaMovimiento(m)}</td>
                     {/* Comercial arriba, genérico abajo: así lo busca el equipo. */}
                     <td className="px-5 py-4 min-w-[240px]">
                       <div className="font-semibold text-gray-900">{m.producto}</div>
@@ -542,9 +546,15 @@ export default async function MovimientosPage({
                   {chipTipo(m)}
                   {m.sucursal && chipPlaza(m)}
                   <span className="text-sm text-gray-500">
-                    Existencia {existencias(m)}
+                    Antes → quedan {existencias(m)}
                   </span>
                 </div>
+
+                {(m.mov_origen || m.mov_destino) && (
+                  <div className="mt-2 text-sm text-gray-500">
+                    <span className="text-gray-400">Origen → destino:</span> {rutaMovimiento(m)}
+                  </div>
+                )}
 
                 <div className="mt-3 pt-3 border-t border-gray-100 space-y-1 text-sm text-gray-500">
                   <div className="flex flex-wrap gap-x-2">

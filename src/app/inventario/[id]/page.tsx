@@ -13,7 +13,7 @@ import { ArrowLeftIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/20/solid'
 import { sql, uno, faltaMigracion } from '@/lib/db'
 import { resolverSucursal, usuarioActual } from '@/lib/usuario'
 import { formatDate, formatDia, movimientoColor, movimientoLabel } from '@/lib/utils'
-import { facturacion, COLUMNAS_FACTURA, JOINS_FACTURA, type MovimientoConFactura } from '../../movimientos/facturacion'
+import { facturacion, rutaMovimiento, COLUMNAS_FACTURA, JOINS_FACTURA, type MovimientoConFactura } from '../../movimientos/facturacion'
 import EditarProducto, {
   type LoteFila, type ProductoFila, type Sugerencias,
 } from './EditarProducto'
@@ -234,17 +234,21 @@ export default async function ProductoPage({
                   {[m.motivo, m.usuario].filter(Boolean).join(' · ')}
                 </div>
               )}
+              {(m.mov_origen || m.mov_destino) && (
+                <div className="text-sm text-gray-500 mt-0.5">{rutaMovimiento(m)}</div>
+              )}
               {m.fact_doc && <div className="mt-2">{facturacion(m)}</div>}
             </div>
           ))}
         </div>
 
         <div className="hidden lg:block overflow-x-auto">
-          <table className="w-full text-base min-w-[1100px]">
+          <table className="w-full text-base min-w-[1260px]">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/50">
                 <th className={thCls}>Cuándo</th>
                 <th className={thCls}>Tipo</th>
+                <th className={thCls}>Origen → destino</th>
                 <th className={thCls}>Cantidad</th>
                 <th className={thCls}>Facturación</th>
                 <th className={thCls}>Quedó en</th>
@@ -257,7 +261,7 @@ export default async function ProductoPage({
             <tbody className="divide-y divide-gray-50">
               {movimientos.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="text-center py-20 text-gray-400 text-base">
+                  <td colSpan={10} className="text-center py-20 text-gray-400 text-base">
                     Todavía no se le ha movido nada a este producto.
                   </td>
                 </tr>
@@ -270,6 +274,7 @@ export default async function ProductoPage({
                       {movimientoLabel(m.tipo)}
                     </span>
                   </td>
+                  <td className="px-5 py-4 min-w-[150px]">{rutaMovimiento(m)}</td>
                   <td className="px-5 py-4 whitespace-nowrap">
                     <span className={`font-semibold ${m.cantidad > 0 ? 'text-emerald-700' : 'text-red-600'}`}>
                       {m.cantidad > 0 ? '+' : '−'}{piezas(Math.abs(Number(m.cantidad)))}

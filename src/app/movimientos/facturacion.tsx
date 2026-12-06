@@ -11,8 +11,12 @@ import { formatDia } from '@/lib/utils'
 import type { Movimiento } from '@/lib/types'
 
 export interface Facturacion {
-  /** null = el movimiento no viene de una venta, compra ni traslado (ajuste, merma...). */
-  fact_doc: 'venta' | 'compra' | 'traslado' | null
+  /**
+   * De dónde viene la factura. 'xml' = se importó una factura en
+   * Movimientos → Importar (su UUID quedó en el motivo). null = el
+   * movimiento no viene de ningún documento (ajuste, merma, captura a mano).
+   */
+  fact_doc: 'venta' | 'compra' | 'traslado' | 'xml' | null
   fact_doc_id: string | null
   fact_doc_folio: string | null
   fact_uuid: string | null
@@ -23,6 +27,9 @@ export interface Facturacion {
   fact_emisor: string | null
   /** true facturado, false no facturado, null sin indicar (traslados viejos). */
   fact_facturado: boolean | null
+  /** De dónde salió y a dónde llegó la mercancía (punto 8). null = no se sabe. */
+  mov_origen: string | null
+  mov_destino: string | null
 }
 
 export type MovimientoConFactura = Movimiento & Facturacion
@@ -41,28 +48,41 @@ export type MovimientoConFactura = Movimiento & Facturacion
 export const CONDICION_FACTURA = `
   case when v.id  is not null then v.factura_uuid is not null
        when c.id  is not null then c.factura_uuid is not null
-       when tr.id is not null then tr.facturado end`
+       when tr.id is not null then tr.facturado
+       when imp.uuid is not null then true end`
+
+const CLIENTE = `coalesce(cl.razon_social, cl.empresa, cl.nombre, 'Público en general')`
+const PROVEEDOR = `coalesce(pr.nombre, c.emisor_nombre)`
 
 export const COLUMNAS_FACTURA = `
   case when v.id  is not null then 'venta'
        when c.id  is not null then 'compra'
-       when tr.id is not null then 'traslado' end        as fact_doc,
+       when tr.id is not null then 'traslado'
+       when imp.uuid is not null then 'xml' end          as fact_doc,
   coalesce(v.id, c.id, tr.id)                            as fact_doc_id,
   coalesce(v.folio, c.folio, tr.folio)                   as fact_doc_folio,
-  coalesce(v.factura_uuid::text, c.factura_uuid::text, tr.factura_uuid) as fact_uuid,
+  coalesce(v.factura_uuid::text, c.factura_uuid::text, tr.factura_uuid, imp.uuid) as fact_uuid,
   coalesce(v.factura_serie, c.factura_serie, tr.factura_serie) as fact_serie,
   coalesce(v.factura_folio, c.factura_folio, tr.factura_folio) as fact_folio,
   case when v.id is not null then v.facturado_en::text
        when c.id is not null then c.fecha::text
        else tr.factura_fecha::text end                   as fact_fecha,
-  case when v.id is not null
-       then coalesce(cl.razon_social, cl.empresa, cl.nombre)
-       when c.id is not null
-       then coalesce(pr.nombre, c.emisor_nombre)
-       else so.clave || ' → ' || sd.clave end            as fact_contraparte,
+  case when v.id is not null then ${CLIENTE}
+       when c.id is not null then ${PROVEEDOR}
+       when tr.id is not null then so.clave || ' → ' || sd.clave end as fact_contraparte,
   v.factura_emisor                                       as fact_emisor,
-  ${CONDICION_FACTURA}                                   as fact_facturado`
+  ${CONDICION_FACTURA}                                   as fact_facturado,
+  case when tr.id is not null then so.clave
+       when m.cantidad > 0 and c.id is not null then ${PROVEEDOR}
+       when m.cantidad > 0 and v.id is not null then ${CLIENTE}
+       when m.cantidad < 0 then m.sucursal end           as mov_origen,
+  case when tr.id is not null then sd.clave
+       when m.cantidad < 0 and v.id is not null then ${CLIENTE}
+       when m.cantidad < 0 and c.id is not null then ${PROVEEDOR}
+       when m.cantidad > 0 then m.sucursal end           as mov_destino`
 
+// La importación deja el UUID de la factura entre corchetes en el motivo
+// (es su huella, ver ./importar). Un Excel deja otra huella, sin guiones.
 export const JOINS_FACTURA = `
   left join ventas      v  on v.id  = m.referencia_id
   left join compras     c  on c.id  = m.referencia_id
@@ -70,7 +90,22 @@ export const JOINS_FACTURA = `
   left join clientes    cl on cl.id = v.cliente_id
   left join proveedores pr on pr.id = c.proveedor_id
   left join sucursales  so on so.id = tr.origen_id
-  left join sucursales  sd on sd.id = tr.destino_id`
+  left join sucursales  sd on sd.id = tr.destino_id
+  left join lateral (
+    select upper(substring(m.motivo from '\\[([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\\]')) as uuid
+  ) imp on m.referencia_id is null`
+
+/** "GDL → Hospital Ángeles": de dónde salió y a dónde llegó (punto 8). */
+export const rutaMovimiento = (m: MovimientoConFactura) => {
+  if (!m.mov_origen && !m.mov_destino) return <span className="text-sm text-gray-300">—</span>
+  return (
+    <span className="text-sm text-gray-700 break-words">
+      {m.mov_origen ?? <span className="text-gray-400">—</span>}
+      <span className="mx-1.5 text-gray-300">→</span>
+      {m.mov_destino ?? <span className="text-gray-400">—</span>}
+    </span>
+  )
+}
 
 const EMISOR_FACTURA: Record<string, string> = {
   aspel: 'Aspel', interno: 'este sistema', contalink: 'Contalink', otro: 'otro sistema',
@@ -81,7 +116,10 @@ export const facturacion = (m: MovimientoConFactura) => {
 
   const RUTA: Record<string, string> = { venta: 'ventas', compra: 'compras', traslado: 'traslados' }
   const NOMBRE: Record<string, string> = { venta: 'Venta', compra: 'Compra', traslado: 'Traslado' }
-  const documento = (
+  // Una factura importada no tiene documento propio en el panel.
+  const documento = m.fact_doc === 'xml' ? (
+    <span>Importada de XML</span>
+  ) : (
     <a href={`/${RUTA[m.fact_doc]}/${m.fact_doc_id}`}
       className="text-[#003366] hover:underline">
       {NOMBRE[m.fact_doc]} {m.fact_doc_folio ?? ''}
