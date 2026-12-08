@@ -72,6 +72,7 @@ export default async function ProductoPage({
   // Una fila de `inventario` es un lote. Orden FEFO: primero lo que caduca.
   const { data: lotes, error: errorLotes } = await sql<LoteFila>(
     `select i.id, i.lote, i.caducidad, i.ubicacion, i.existencia, i.costo_unitario,
+            i.existencia_facturada,
             i.sucursal_id, s.clave as sucursal_clave, s.nombre as sucursal_nombre
        from inventario i
        left join sucursales s on s.id = i.sucursal_id
@@ -216,8 +217,8 @@ export default async function ProductoPage({
                   )}
                 </div>
                 <div className="text-right shrink-0">
-                  <div className={`font-semibold ${m.cantidad > 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                    {m.cantidad > 0 ? '+' : '−'}{piezas(Math.abs(Number(m.cantidad)))}
+                  <div className={`font-semibold ${Number(m.cantidad) === 0 ? 'text-gray-500' : m.cantidad > 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {Number(m.cantidad) === 0 ? '0' : `${m.cantidad > 0 ? '+' : '−'}${piezas(Math.abs(Number(m.cantidad)))}`}
                   </div>
                   <div className="text-sm text-gray-500 whitespace-nowrap">
                     quedó en <strong className="text-gray-900">{piezas(m.existencia_despues)}</strong>
@@ -237,7 +238,9 @@ export default async function ProductoPage({
               {(m.mov_origen || m.mov_destino) && (
                 <div className="text-sm text-gray-500 mt-0.5">{rutaMovimiento(m)}</div>
               )}
-              {m.fact_doc && <div className="mt-2">{facturacion(m)}</div>}
+              {(m.fact_doc || m.facturado !== null || Number(m.cantidad_facturada ?? 0) !== 0) && (
+                <div className="mt-2">{facturacion(m)}</div>
+              )}
             </div>
           ))}
         </div>
@@ -276,8 +279,8 @@ export default async function ProductoPage({
                   </td>
                   <td className="px-5 py-4 min-w-[150px]">{rutaMovimiento(m)}</td>
                   <td className="px-5 py-4 whitespace-nowrap">
-                    <span className={`font-semibold ${m.cantidad > 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                      {m.cantidad > 0 ? '+' : '−'}{piezas(Math.abs(Number(m.cantidad)))}
+                    <span className={`font-semibold ${Number(m.cantidad) === 0 ? 'text-gray-500' : m.cantidad > 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                      {Number(m.cantidad) === 0 ? '0' : `${m.cantidad > 0 ? '+' : '−'}${piezas(Math.abs(Number(m.cantidad)))}`}
                     </span>
                   </td>
                   <td className="px-5 py-4 min-w-[190px]">{facturacion(m)}</td>

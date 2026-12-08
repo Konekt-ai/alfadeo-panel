@@ -46,6 +46,12 @@ export interface MovimientoManual {
   motivo: string | null
   /** Salida sin lote concreto: sale primero lo que caduca antes. */
   fefo: boolean
+  /**
+   * Condición de facturación (punto 8). En una entrada, si las piezas entran
+   * facturadas; en una salida, si lleva factura, y así salen primero las
+   * facturadas (punto 13). null en un ajuste.
+   */
+  facturado: boolean | null
 }
 
 export interface Resultado {
@@ -150,6 +156,10 @@ export async function registrarMovimiento(m: MovimientoManual): Promise<Resultad
   }
 
   const motivo = m.motivo?.trim() || null
+  const facturado = m.tipo === 'ajuste' || typeof m.facturado !== 'boolean' ? null : m.facturado
+  if (m.tipo !== 'ajuste' && facturado === null) {
+    return { error: 'Di si el movimiento va facturado o sin facturar.' }
+  }
   const costo = m.costo_unitario == null || !Number.isFinite(Number(m.costo_unitario))
     ? null
     : Number(m.costo_unitario)
@@ -168,8 +178,9 @@ export async function registrarMovimiento(m: MovimientoManual): Promise<Resultad
                   p_tipo            => 'salida',
                   p_motivo          => $4,
                   p_referencia_tipo => 'manual',
-                  p_usuario         => $5) as r`,
-        [m.producto_id, m.sucursal_id, tresDecimales(cantidad), motivo, usuario]
+                  p_usuario         => $5,
+                  p_facturado       => $6::boolean) as r`,
+        [m.producto_id, m.sucursal_id, tresDecimales(cantidad), motivo, usuario, facturado]
       )
       usados = filas[0]?.r ?? []
     } catch (e) {
@@ -232,7 +243,8 @@ export async function registrarMovimiento(m: MovimientoManual): Promise<Resultad
                 p_motivo          => $9,
                 p_referencia_tipo => 'manual',
                 p_usuario         => $10,
-                p_inventario_id   => $11::uuid)`,
+                p_inventario_id   => $11::uuid,
+                p_facturado       => $12::boolean)`,
       [
         m.producto_id,
         m.sucursal_id,
@@ -246,6 +258,7 @@ export async function registrarMovimiento(m: MovimientoManual): Promise<Resultad
         motivo,
         usuario,
         m.inventario_id || null,
+        facturado,
       ]
     )
   } catch (e) {

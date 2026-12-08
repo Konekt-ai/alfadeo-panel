@@ -57,6 +57,9 @@ export default function ImportarMovimientos({
   const [plazaId, setPlazaId] = useState('')
   // Para los archivos sin columna TIPO (o una factura de RFC desconocido).
   const [tipoTodo, setTipoTodo] = useState<TipoMov | ''>('')
+  // Punto 8: la condición de facturación del Excel. Un XML es una factura:
+  // lo suyo siempre va facturado.
+  const [facturadoExcel, setFacturadoExcel] = useState<'si' | 'no' | ''>('')
   const [evaluados, setEvaluados] = useState<Map<number, ProductoEvaluado> | null>(null)
   const [decisiones, setDecisiones] = useState<Record<number, string>>({})
   const [revision, setRevision] = useState<Revision | null>(null)
@@ -78,7 +81,7 @@ export default function ImportarMovimientos({
   // --- Leer ------------------------------------------------------------
 
   const leer = async (file: File) => {
-    setError(null); reiniciar(); setTipoTodo('')
+    setError(null); reiniciar(); setTipoTodo(''); setFacturadoExcel('')
     try {
       const a = await leerArchivoMov(file, rfcsPropios)
       if (!a.hojas.length || !a.hojas.some(h => h.filas.length)) {
@@ -188,6 +191,7 @@ export default function ImportarMovimientos({
       const r = await aplicarImportacion({
         sucursalId: plaza.id, archivo: nombreArchivo, huella,
         uuid: archivo?.cfdi?.uuid ?? null, movimientos, aunqueYaAplicado,
+        facturado: archivo?.cfdi ? true : facturadoExcel === 'si',
       })
       if (!r.ok) { setError(r.error); return }
       setResumen(r.resumen); setEvaluados(null); setRevision(null)
@@ -195,6 +199,7 @@ export default function ImportarMovimientos({
   }
 
   const listo = !!evaluados && !!plaza && !!usuario && !revision?.bloqueo &&
+    (!!archivo?.cfdi || facturadoExcel !== '') &&
     cuenta.porRevisar === 0 && cuenta.entradas + cuenta.salidas > 0
 
   // --- Pintar ----------------------------------------------------------
@@ -279,6 +284,16 @@ export default function ImportarMovimientos({
                 {plazas.map(p => <option key={p.id} value={p.id}>{p.nombre} ({p.clave})</option>)}
               </select>
             </div>
+            {!cfdi && (
+              <div>
+                <label className={rotulo}>Facturación</label>
+                <select value={facturadoExcel} onChange={e => setFacturadoExcel(e.target.value as 'si' | 'no' | '')} className={select}>
+                  <option value="">— ¿Va facturado? —</option>
+                  <option value="si">Facturado (entra facturado / sale con factura)</option>
+                  <option value="no">Sin facturar</option>
+                </select>
+              </div>
+            )}
             {faltaTipo && (
               <div>
                 <label className={rotulo}>{cfdi ? 'Esta factura es' : 'El archivo es de'}</label>

@@ -43,6 +43,14 @@ const EXISTENCIAS: { valor: string; label: string; ayuda: string }[] = [
   { valor: 'bajo_minimo', label: 'Bajo mínimo',    ayuda: 'la plaza ya está en el mínimo o por debajo' },
 ]
 
+// Punto 11: ver sólo lo facturado o sólo lo sin facturar. Sale de la
+// condición registrada en los movimientos: cada lote lleva la cuenta de sus
+// piezas facturadas (existencia_facturada), y las demás son sin facturar.
+const FACTURACION: { valor: string; label: string; ayuda: string }[] = [
+  { valor: 'facturado',    label: 'Facturado',    ayuda: 'sólo las piezas que entraron facturadas' },
+  { valor: 'sin_facturar', label: 'Sin facturar', ayuda: 'sólo las piezas sin factura' },
+]
+
 const CODIGOS: { valor: string; label: string; ayuda: string }[] = [
   { valor: 'con', label: 'Con código', ayuda: 'se puede escanear en el mostrador' },
   { valor: 'sin', label: 'Sin código', ayuda: 'la pistola no lo encuentra' },
@@ -59,11 +67,16 @@ interface Filtros {
   codigo?: string
   categoria?: string
   laboratorio?: string
+  facturacion?: string
 }
 
 interface FilaInventario {
   id: string
+  /** Con el filtro de facturación, sólo las piezas de esa condición. */
   existencia: number | null
+  /** Del lote completo, sin importar el filtro. */
+  existencia_total: number | null
+  facturadas: number | null
   ubicacion: string | null
   lote: string | null
   caducidad: string | null
@@ -96,6 +109,17 @@ interface Resumen {
 // Caducidad efectiva: la que capturaron en el lote y, si ahí viene vacía, la
 // del producto. Es la misma regla que ya usaba la pantalla.
 const CAD = 'coalesce(i.caducidad, p.caducidad)'
+
+// Las piezas de un renglón de inventario según el filtro de facturación:
+// todas, sólo las facturadas o sólo las sin facturar. Todo lo que suma o
+// compara existencias usa esto, para que el resumen, los totales y "bajo
+// mínimo" hablen de lo mismo que la lista.
+const piezasDe = (a: string, facturacion?: string) => {
+  const facturadas = `least(greatest(coalesce(${a}.existencia_facturada, 0), 0), greatest(coalesce(${a}.existencia, 0), 0))`
+  if (facturacion === 'facturado')    return facturadas
+  if (facturacion === 'sin_facturar') return `(coalesce(${a}.existencia, 0) - ${facturadas})`
+  return `coalesce(${a}.existencia, 0)`
+}
 
 // Un código en blanco ("   ") es tan inservible como uno nulo: la pistola
 // tampoco lo encuentra. Se normaliza a null de una vez.
@@ -147,6 +171,8 @@ function construirFiltros(f: Filtros, conEstado: boolean) {
   if (f.ubicacion)   cond.push(`i.ubicacion = ${ph(f.ubicacion)}`)
   if (f.categoria)   cond.push(`p.categoria = ${ph(f.categoria)}`)
   if (f.laboratorio) cond.push(`p.laboratorio = ${ph(f.laboratorio)}`)
+  // Un lote sin piezas de esa condición no tiene nada que mostrar.
+  if (f.facturacion) cond.push(`${piezasDe('i', f.facturacion)} > 0`)
 
   if (conEstado) {
     if (f.estado === 'vencido')       cond.push(`${CAD} < current_date`)
@@ -154,8 +180,8 @@ function construirFiltros(f: Filtros, conEstado: boolean) {
     if (f.estado === 'vigente')       cond.push(`${CAD} > current_date + ${dias}`)
     if (f.estado === 'sin_caducidad') cond.push(`${CAD} is null`)
 
-    if (f.existencia === 'con')     cond.push('coalesce(i.existencia, 0) > 0')
-    if (f.existencia === 'agotado') cond.push('coalesce(i.existencia, 0) = 0')
+    if (f.existencia === 'con')     cond.push(`${piezasDe('i', f.facturacion)} > 0`)
+    if (f.existencia === 'agotado') cond.push(`${piezasDe('i', f.facturacion)} = 0`)
     // El mínimo es del PRODUCTO, no del lote: se compara contra lo que hay en
     // toda la plaza. Si no, tres lotes de 5 con mínimo 10 saldrían los tres
     // como bajo mínimo cuando en realidad hay 15 piezas.
@@ -177,7 +203,7 @@ export default async function InventarioPage({
   searchParams: Promise<{
     q?: string; ubicacion?: string; sucursal?: string; estado?: string
     existencia?: string; codigo?: string; categoria?: string; laboratorio?: string
-    vence?: string
+    vence?: string; facturacion?: string
   }>
 }) {
   const params = await searchParams
@@ -207,7 +233,9 @@ export default async function InventarioPage({
     codigo:      deLista(limpio(params.codigo), CODIGOS.map(c => c.valor)),
     categoria:   limpio(params.categoria),
     laboratorio: limpio(params.laboratorio),
+    facturacion: deLista(limpio(params.facturacion), FACTURACION.map(x => x.valor)),
   }
+  const EXI = piezasDe('i', f.facturacion)
 
   const lista = construirFiltros(f, true)
   const contexto = construirFiltros(f, false)
@@ -219,7 +247,9 @@ export default async function InventarioPage({
     // pantalla mercancía que sí está en la bodega.
     sql<FilaInventario>(
       `select i.id,
-              i.existencia,
+              ${EXI}                    as existencia,
+              i.existencia              as existencia_total,
+              least(greatest(coalesce(i.existencia_facturada, 0), 0), greatest(coalesce(i.existencia, 0), 0)) as facturadas,
               i.ubicacion,
               coalesce(i.lote, p.lote)  as lote,
               ${CAD}                    as caducidad,
@@ -248,7 +278,7 @@ export default async function InventarioPage({
          -- Lo que hay del mismo producto en la misma plaza, sumando sus lotes.
          -- Sirve para el filtro "bajo mínimo" y para la etiqueta de la fila.
          left join lateral (
-           select coalesce(sum(coalesce(x.existencia, 0)), 0) as total
+           select coalesce(sum(${piezasDe('x', f.facturacion)}), 0) as total
              from inventario x
             where x.producto_id = i.producto_id
               and x.sucursal_id is not distinct from i.sucursal_id
@@ -257,7 +287,7 @@ export default async function InventarioPage({
         -- Dentro de cada producto, los lotes en cero van al final del desglose.
         -- Que el PRODUCTO agotado se vaya al final se hace al agrupar, abajo.
         order by coalesce(nullif(btrim(p.nombre_comercial), ''), p.nombre_generico, p.nombre) asc nulls last,
-                 coalesce(i.existencia, 0) > 0 desc,
+                 ${EXI} > 0 desc,
                  ${CAD} asc nulls last`,
       lista.args
     ),
@@ -265,7 +295,7 @@ export default async function InventarioPage({
     // El resumen se cuenta en la base, no sumando un arreglo ya traído.
     sql<Resumen>(
       `select count(distinct i.producto_id) as productos,
-              coalesce(sum(coalesce(i.existencia, 0)), 0) as piezas,
+              coalesce(sum(${EXI}), 0) as piezas,
               count(*) filter (where ${CAD} < current_date) as vencidos,
               count(*) filter (
                 where ${CAD} >= current_date
@@ -379,13 +409,14 @@ export default async function InventarioPage({
     if (llave === 'estado')     return ESTADOS.find(e => e.valor === v)?.label ?? v
     if (llave === 'existencia') return EXISTENCIAS.find(e => e.valor === v)?.label ?? v
     if (llave === 'codigo')     return CODIGOS.find(c => c.valor === v)?.label ?? v
+    if (llave === 'facturacion') return FACTURACION.find(x => x.valor === v)?.label ?? v
     return v
   }
 
   const NOMBRES: Record<keyof Filtros, string> = {
     q: 'Búsqueda', sucursal: 'Plaza', ubicacion: 'Ubicación', estado: 'Estado',
     existencia: 'Existencia', codigo: 'Código', categoria: 'Categoría',
-    laboratorio: 'Laboratorio',
+    laboratorio: 'Laboratorio', facturacion: 'Facturación',
   }
 
   const activos = (Object.keys(NOMBRES) as (keyof Filtros)[])
@@ -519,7 +550,21 @@ export default async function InventarioPage({
             </span>
             <span className="text-gray-900 font-semibold whitespace-nowrap">
               {Number(l.existencia ?? 0).toLocaleString('es-MX')} pz
+              {f.facturacion && (
+                <span className="font-normal text-gray-500">
+                  {f.facturacion === 'facturado' ? ' facturadas' : ' sin facturar'}
+                </span>
+              )}
             </span>
+            {/* Sin filtro: cuántas del lote son facturadas (punto 11). */}
+            {!f.facturacion && Number(l.facturadas ?? 0) > 0 && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-violet-50 text-violet-700 whitespace-nowrap"
+                title={`${Number(l.facturadas).toLocaleString('es-MX')} de ${Number(l.existencia_total ?? 0).toLocaleString('es-MX')} piezas están facturadas`}>
+                {Number(l.facturadas) >= Number(l.existencia_total ?? 0)
+                  ? 'facturado'
+                  : `${Number(l.facturadas).toLocaleString('es-MX')} ${Number(l.facturadas) === 1 ? 'facturada' : 'facturadas'}`}
+              </span>
+            )}
           </div>
         )
       })}
@@ -607,6 +652,7 @@ export default async function InventarioPage({
           {f.estado     && <input type="hidden" name="estado"     value={f.estado} />}
           {f.existencia && <input type="hidden" name="existencia" value={f.existencia} />}
           {f.codigo     && <input type="hidden" name="codigo"     value={f.codigo} />}
+          {f.facturacion && <input type="hidden" name="facturacion" value={f.facturacion} />}
 
           <BuscadorInventario valor={f.q ?? ''} />
 
@@ -647,6 +693,22 @@ export default async function InventarioPage({
               <a key={e.valor} href={alternar('estado', e.valor)} title={e.ayuda}
                 className={`${CHIP} ${f.estado === e.valor ? e.activo : CHIP_OFF}`}>
                 {e.label}
+              </a>
+            ))}
+          </div>
+        </div>
+
+        <div className={FILA_CHIPS}>
+          <span className={ROTULO}>Facturación</span>
+          <div className={CHIPS}>
+            <a href={buildUrl({ facturacion: undefined })} title="Facturado y sin facturar"
+              className={`${CHIP} ${!f.facturacion ? CHIP_AZUL : CHIP_OFF}`}>
+              Todos
+            </a>
+            {FACTURACION.map(x => (
+              <a key={x.valor} href={buildUrl({ facturacion: x.valor })} title={x.ayuda}
+                className={`${CHIP} ${f.facturacion === x.valor ? CHIP_AZUL : CHIP_OFF}`}>
+                {x.label}
               </a>
             ))}
           </div>

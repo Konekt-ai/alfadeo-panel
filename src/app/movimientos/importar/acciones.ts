@@ -112,6 +112,12 @@ export async function aplicarImportacion(input: {
   movimientos: MovImportar[]
   /** La persona confirmó que sí quiere aplicar otra vez un archivo ya aplicado. */
   aunqueYaAplicado?: boolean
+  /**
+   * Condición de facturación de todo el archivo (punto 8). Un XML es una
+   * factura: siempre va facturado. En una salida, las facturadas salen
+   * primero (punto 13).
+   */
+  facturado?: boolean
 }): Promise<{ ok: true; resumen: ResumenImportacion } | { ok: false; error: string }> {
   const usuario = usuarioActual()
   if (!usuario) {
@@ -137,6 +143,8 @@ export async function aplicarImportacion(input: {
       return { ok: false, error: `Renglón ${m.renglon}: falta decir si es entrada o salida.` }
     }
   }
+
+  const facturado = input.uuid ? true : input.facturado === true
 
   // La huella entre corchetes es lo que se busca para saber si ya se aplicó.
   const pie = `Importación ${input.archivo} [${input.huella}]`
@@ -217,9 +225,10 @@ export async function aplicarImportacion(input: {
                         p_motivo          => $8,
                         p_referencia_tipo => 'manual',
                         p_usuario         => $9,
-                        p_inventario_id   => $10::uuid)`,
+                        p_inventario_id   => $10::uuid,
+                        p_facturado       => $11::boolean)`,
               [productoId, input.sucursalId, cantidad, lote, ubicacion,
-               m.caducidad ?? actual?.caducidad ?? null, m.costo, motivo, usuario, actual?.id ?? null],
+               m.caducidad ?? actual?.caducidad ?? null, m.costo, motivo, usuario, actual?.id ?? null, facturado],
             )
             resumen.entradas++
             resumen.piezasEntraron += cantidad
@@ -242,8 +251,9 @@ export async function aplicarImportacion(input: {
                         p_motivo          => $7,
                         p_referencia_tipo => 'manual',
                         p_usuario         => $8,
-                        p_inventario_id   => $9::uuid)`,
-              [productoId, input.sucursalId, -cantidad, lote, actual.ubicacion, actual.caducidad, motivo, usuario, actual.id],
+                        p_inventario_id   => $9::uuid,
+                        p_facturado       => $10::boolean)`,
+              [productoId, input.sucursalId, -cantidad, lote, actual.ubicacion, actual.caducidad, motivo, usuario, actual.id, facturado],
             )
           } else {
             await ejecutar(
@@ -254,8 +264,9 @@ export async function aplicarImportacion(input: {
                         p_tipo            => 'salida',
                         p_motivo          => $4,
                         p_referencia_tipo => 'manual',
-                        p_usuario         => $5)`,
-              [productoId, input.sucursalId, cantidad, motivo, usuario],
+                        p_usuario         => $5,
+                        p_facturado       => $6::boolean)`,
+              [productoId, input.sucursalId, cantidad, motivo, usuario, facturado],
             )
           }
           resumen.salidas++

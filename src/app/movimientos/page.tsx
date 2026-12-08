@@ -59,13 +59,18 @@ const CAMPO = 'w-full min-w-0 px-4 py-3 text-base border border-gray-200 rounded
 // Lo mismo se pinta dos veces: como tabla en escritorio y como tarjeta en
 // celular y tablet. Estas piezas son las que comparten las dos vistas.
 
+// Un cambio de condición de facturación no mueve piezas: cantidad 0.
 const colorCantidad = (m: Movimiento) =>
-  m.cantidad > 0
+  Number(m.cantidad) === 0
+    ? 'text-gray-500'
+    : m.cantidad > 0
     ? 'text-emerald-600'
     : m.tipo === 'merma' ? 'text-red-600' : 'text-orange-600'
 
 const cantidadConSigno = (m: Movimiento) =>
-  `${m.cantidad > 0 ? '+' : '−'}${piezas(Math.abs(m.cantidad))}`
+  Number(m.cantidad) === 0
+    ? '0'
+    : `${m.cantidad > 0 ? '+' : '−'}${piezas(Math.abs(m.cantidad))}`
 
 const detalleProducto = (m: Movimiento) =>
   [m.nombre_generico, m.concentracion, m.presentacion].filter(Boolean).join(' · ')
@@ -132,8 +137,9 @@ export default async function MovimientosPage({
     // Los movimientos que generó un documento concreto. Es a donde llevan los
     // enlaces "ver los movimientos de esta venta / compra / traslado".
     referencia: params.referencia || undefined,
-    // Facturado / no facturado (punto 5). Sólo hay factura en los
-    // movimientos de una venta, compra, traslado o factura importada.
+    // Facturado / no facturado (punto 5). Lo dice la venta, compra, traslado
+    // o factura importada; en lo capturado a mano, la condición que se
+    // registró con el movimiento.
     factura: params.factura === 'si' || params.factura === 'no' ? params.factura : undefined,
   }
 
@@ -574,7 +580,7 @@ export default async function MovimientosPage({
                   </div>
                 </div>
 
-                {m.fact_doc && (
+                {(m.fact_doc || m.facturado !== null || Number(m.cantidad_facturada ?? 0) !== 0) && (
                   <div className="mt-3 pt-3 border-t border-gray-100">{facturacion(m)}</div>
                 )}
               </div>

@@ -96,6 +96,8 @@ export default function NuevoMovimiento({ usuario, usuarios, sucursales, sucursa
   const [motivoSel, setMotivoSel] = useState('')
   const [motivoOtro, setMotivoOtro] = useState('')
   const [costo, setCosto] = useState('')
+  // Condición de facturación (punto 8). null = todavía no se elige.
+  const [facturado, setFacturado] = useState<boolean | null>(null)
 
   const [guardando, setGuardando] = useState(false)
   const [pendiente, startTransition] = useTransition()
@@ -172,6 +174,7 @@ export default function NuevoMovimiento({ usuario, usuarios, sucursales, sucursa
     setMotivoSel('')
     setMotivoOtro('')
     setCosto('')
+    setFacturado(null)
     setResultado(null)
     limpiarLote(t)
   }
@@ -244,6 +247,14 @@ export default function NuevoMovimiento({ usuario, usuarios, sucursales, sucursa
       setResultado({ error: 'Di por qué se mueve: es lo que se anotaba en la libreta.' })
       return
     }
+    if (tipo !== 'ajuste' && facturado === null) {
+      setResultado({
+        error: tipo === 'entrada'
+          ? 'Di si la mercancía entra facturada o sin facturar.'
+          : 'Di si la salida lleva factura o no.',
+      })
+      return
+    }
 
     const datos: MovimientoManual = {
       tipo,
@@ -258,6 +269,7 @@ export default function NuevoMovimiento({ usuario, usuarios, sucursales, sucursa
       costo_unitario: tipo === 'entrada' && costo.trim() !== '' ? Number(costo) : null,
       motivo: motivoFinal,
       fefo: usaFefo,
+      facturado: tipo === 'ajuste' ? null : facturado,
     }
 
     setGuardando(true)
@@ -269,6 +281,7 @@ export default function NuevoMovimiento({ usuario, usuarios, sucursales, sucursa
         setMotivoSel('')
         setMotivoOtro('')
         setCosto('')
+        setFacturado(null)
         limpiarLote(tipo)
         // Se recargan los lotes para ver la existencia ya actualizada.
         setRecarga(n => n + 1)
@@ -639,6 +652,30 @@ export default function NuevoMovimiento({ usuario, usuarios, sucursales, sucursa
               />
             )}
           </div>
+
+          {/* Punto 8: cada movimiento lleva su condición de facturación. En
+              una salida decide además qué piezas salen: con factura, las
+              facturadas primero; sin factura, las sin facturar (punto 13). */}
+          {tipo !== 'ajuste' && (
+            <div>
+              <label className={labelCls}>
+                {tipo === 'entrada' ? '¿Entra facturado?' : '¿Sale con factura?'}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {([[true, tipo === 'entrada' ? 'Facturado' : 'Con factura'],
+                   [false, tipo === 'entrada' ? 'Sin facturar' : 'Sin factura']] as const).map(([valor, label]) => (
+                  <button
+                    key={String(valor)}
+                    type="button"
+                    onClick={() => setFacturado(valor)}
+                    className={opcionCls(facturado === valor)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {tipo === 'entrada' && (
             <div>

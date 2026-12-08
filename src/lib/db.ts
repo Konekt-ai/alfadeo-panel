@@ -180,6 +180,6 @@ function mensajeDeError(e: unknown): string {
  */
 export function faltaMigracion(mensaje: string | null | undefined): boolean {
   if (!mensaje) return false
-  return /relation .* does not exist|function .* does not exist|falta correr las migraciones|no existe todavia|falta database_url/i
+  return /relation .* does not exist|function .* does not exist|column .* does not exist|falta correr las migraciones|no existe todavia|falta database_url/i
     .test(mensaje)
 }

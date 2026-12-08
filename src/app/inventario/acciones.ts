@@ -77,6 +77,8 @@ export interface EntradaLote {
   piezas: number
   costo_unitario: number | null
   motivo: string | null
+  /** Si las piezas entran facturadas (punto 8). Sin dato = sin indicar. */
+  facturado?: boolean
 }
 
 // ---------------------------------------------------------------- ayudas ---
@@ -545,7 +547,8 @@ export async function agregarLote(productoId: string, entrada: EntradaLote): Pro
                 p_costo_unitario  => $7,
                 p_motivo          => $8,
                 p_referencia_tipo => 'manual',
-                p_usuario         => $9)`,
+                p_usuario         => $9,
+                p_facturado       => $10::boolean)`,
       [
         productoId,
         entrada.sucursal_id,
@@ -556,6 +559,7 @@ export async function agregarLote(productoId: string, entrada: EntradaLote): Pro
         numero(entrada.costo_unitario),
         limpio(entrada.motivo) ?? 'Compra a proveedor',
         usuario,
+        typeof entrada.facturado === 'boolean' ? entrada.facturado : null,
       ],
     )
   } catch (e) {
@@ -567,5 +571,60 @@ export async function agregarLote(productoId: string, entrada: EntradaLote): Pro
     ok: true,
     producto_id: productoId,
     mensaje: `Entrada de ${piezas(cantidad)} pza${entrada.lote ? ` · lote ${entrada.lote}` : ''}.`,
+  }
+}
+
+/**
+ * Cuántas piezas del lote están facturadas (puntos 11 y 13). Es para el
+ * inventario que ya estaba antes de registrar la condición: lo nuevo la trae
+ * de su compra, traslado o venta. `marcar_facturadas` deja su movimiento en
+ * el kardex (cantidad 0, sólo cambia la condición).
+ */
+export async function marcarFacturadas(inventarioId: string, facturadas: number): Promise<Resultado> {
+  if (!inventarioId) return { error: 'Falta el lote.' }
+  const n = Number(facturadas)
+  if (!Number.isFinite(n) || n < 0) {
+    return { error: 'Las piezas facturadas tienen que ser un número, cero o más.' }
+  }
+
+  const usuario = usuarioActual()
+  if (!usuario) {
+    return {
+      error:
+        'Antes de cambiar la condición de facturación hay que decir quién lo hace. ' +
+        'Elige tu nombre arriba y vuelve a intentar.',
+    }
+  }
+
+  const { data: fila, error } = await uno<{
+    producto_id: string
+    lote: string | null
+    existencia: number | null
+    existencia_facturada: number | null
+  }>(
+    `select producto_id, lote, existencia, existencia_facturada
+       from inventario where id = $1::uuid`,
+    [inventarioId],
+  )
+  if (error) return { error: error.message }
+  if (!fila) return { error: 'Ese lote ya no existe.' }
+
+  const antes = Number(fila.existencia_facturada ?? 0)
+  const nueva = tresDecimales(n)
+  if (nueva === antes) {
+    return { aviso: `El lote ${fila.lote || 'sin lote'} ya tiene ${piezas(antes)} pza facturadas.` }
+  }
+
+  try {
+    await qx(`select marcar_facturadas($1::uuid, $2, $3)`, [inventarioId, nueva, usuario])
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+
+  refrescar(fila.producto_id)
+  return {
+    ok: true,
+    producto_id: fila.producto_id,
+    mensaje: `Lote ${fila.lote || 'sin lote'}: ${piezas(nueva)} de ${piezas(Number(fila.existencia ?? 0))} pza facturadas.`,
   }
 }

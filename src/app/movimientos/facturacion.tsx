@@ -30,6 +30,13 @@ export interface Facturacion {
   /** De dónde salió y a dónde llegó la mercancía (punto 8). null = no se sabe. */
   mov_origen: string | null
   mov_destino: string | null
+  /**
+   * La condición que quedó registrada en el propio movimiento (puntos 8 y
+   * 13): sirve para lo capturado a mano, que no tiene documento.
+   */
+  facturado: boolean | null
+  /** Piezas facturadas que entraron (+) o salieron (-) del lote. */
+  cantidad_facturada: number | null
 }
 
 export type MovimientoConFactura = Movimiento & Facturacion
@@ -49,7 +56,8 @@ export const CONDICION_FACTURA = `
   case when v.id  is not null then v.factura_uuid is not null
        when c.id  is not null then c.factura_uuid is not null
        when tr.id is not null then tr.facturado
-       when imp.uuid is not null then true end`
+       when imp.uuid is not null then true
+       when m.facturado is not null then m.facturado end`
 
 const CLIENTE = `coalesce(cl.razon_social, cl.empresa, cl.nombre, 'Público en general')`
 const PROVEEDOR = `coalesce(pr.nombre, c.emisor_nombre)`
@@ -111,8 +119,57 @@ const EMISOR_FACTURA: Record<string, string> = {
   aspel: 'Aspel', interno: 'este sistema', contalink: 'Contalink', otro: 'otro sistema',
 }
 
+const fmt = (n: number) =>
+  Number.isInteger(n) ? n.toLocaleString('es-MX') : n.toLocaleString('es-MX', { maximumFractionDigits: 3 })
+
+/**
+ * Cuántas de las piezas del movimiento eran facturadas (punto 13), cuando no
+ * se ve ya en la etiqueta: una venta de 15 que se llevó 8 facturadas y 7
+ * sin facturar, o el cambio de condición de un lote (cantidad 0).
+ */
+const piezasFacturadas = (m: MovimientoConFactura, etiquetaFacturado: boolean) => {
+  const cf = Math.abs(Number(m.cantidad_facturada ?? 0))
+  const q = Math.abs(Number(m.cantidad ?? 0))
+  if (q === 0 && cf > 0) {
+    return (
+      <div className="text-gray-700 mt-1">
+        {Number(m.cantidad_facturada) > 0 ? '+' : '−'}{fmt(cf)} pz facturadas
+      </div>
+    )
+  }
+  if (cf === 0 || (cf === q && etiquetaFacturado)) return null
+  return (
+    <div className="text-gray-700 mt-1">
+      {cf === q
+        ? `${q === 1 ? 'La pieza era facturada' : `Las ${fmt(q)} pz eran facturadas`}`
+        : `${fmt(cf)} de ${fmt(q)} pz eran facturadas`}
+    </div>
+  )
+}
+
+const ETIQUETA_SI = 'inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-emerald-100 text-emerald-800'
+const ETIQUETA_NO = 'inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-amber-100 text-amber-800'
+
 export const facturacion = (m: MovimientoConFactura) => {
-  if (!m.fact_doc) return <span className="text-sm text-gray-300">—</span>
+  // Captura a mano, ajuste o cambio de condición: no hay documento, pero
+  // la condición quedó registrada en el movimiento.
+  if (!m.fact_doc) {
+    const condicion = Math.abs(Number(m.cantidad ?? 0)) === 0
+    if (m.facturado === null && !condicion) return <span className="text-sm text-gray-300">—</span>
+    return (
+      <div className="text-sm">
+        {condicion ? (
+          <span className="text-gray-600 font-medium">Cambio de condición</span>
+        ) : (
+          <span className={m.facturado ? ETIQUETA_SI : ETIQUETA_NO}>
+            {m.facturado ? 'Facturado' : 'No facturado'}
+          </span>
+        )}
+        {piezasFacturadas(m, !!m.facturado)}
+        {!condicion && <div className="text-gray-500 mt-1">Captura manual</div>}
+      </div>
+    )
+  }
 
   const RUTA: Record<string, string> = { venta: 'ventas', compra: 'compras', traslado: 'traslados' }
   const NOMBRE: Record<string, string> = { venta: 'Venta', compra: 'Compra', traslado: 'Traslado' }
@@ -131,6 +188,7 @@ export const facturacion = (m: MovimientoConFactura) => {
     return (
       <div className="text-sm">
         <span className="text-gray-400">Sin indicar</span>
+        {piezasFacturadas(m, false)}
         <div className="text-gray-500 mt-1">{documento}</div>
       </div>
     )
@@ -140,9 +198,10 @@ export const facturacion = (m: MovimientoConFactura) => {
   if (m.fact_facturado && !m.fact_uuid) {
     return (
       <div className="text-sm">
-        <span className="inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-emerald-100 text-emerald-800">
+        <span className={ETIQUETA_SI}>
           Facturado
         </span>
+        {piezasFacturadas(m, true)}
         <div className="text-gray-500 mt-1">Falta ligar la factura</div>
         <div className="text-gray-500">{documento}</div>
       </div>
@@ -152,9 +211,10 @@ export const facturacion = (m: MovimientoConFactura) => {
   if (!m.fact_uuid) {
     return (
       <div className="text-sm">
-        <span className="inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-amber-100 text-amber-800">
+        <span className={ETIQUETA_NO}>
           No facturado
         </span>
+        {piezasFacturadas(m, false)}
         <div className="text-gray-500 mt-1">{documento}</div>
       </div>
     )
@@ -163,9 +223,10 @@ export const facturacion = (m: MovimientoConFactura) => {
   const folio = [m.fact_serie, m.fact_folio].filter(Boolean).join('-')
   return (
     <div className="text-sm">
-      <span className="inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-emerald-100 text-emerald-800">
+      <span className={ETIQUETA_SI}>
         Facturado
       </span>
+      {piezasFacturadas(m, true)}
       <div className="text-gray-700 mt-1 break-words">
         Factura {folio || <span className="font-mono">{m.fact_uuid.slice(0, 8)}…</span>}
         {m.fact_emisor && EMISOR_FACTURA[m.fact_emisor] && (

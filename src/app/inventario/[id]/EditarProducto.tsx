@@ -25,7 +25,7 @@ import {
 import { MOTIVOS_ENTRADA, UBICACIONES } from '@/lib/constantes'
 import { formatDia, pesos } from '@/lib/utils'
 import {
-  actualizarProducto, agregarLote, ajustarLote, cambiarActivo,
+  actualizarProducto, agregarLote, ajustarLote, cambiarActivo, marcarFacturadas,
   type DatosProducto, type EntradaLote, type Resultado,
 } from '../acciones'
 
@@ -55,6 +55,8 @@ export interface LoteFila {
   caducidad: string | null
   ubicacion: string | null
   existencia: number | null
+  /** Piezas del lote que están facturadas (puntos 11 y 13). */
+  existencia_facturada: number | null
   costo_unitario: number | null
   sucursal_id: string | null
   sucursal_clave: string | null
@@ -193,6 +195,74 @@ export default function EditarProducto({
     )
   }
 
+  // ---- Piezas facturadas por lote (puntos 11 y 13) ------------------------
+  // Lo nuevo trae su condición de la compra, el traslado o la venta. Esto es
+  // para decir cuántas del inventario que ya estaba son facturadas.
+  const [facturadas, setFacturadas] = useState<Record<string, string>>({})
+
+  const facturadasNuevas = (l: LoteFila): number | null => {
+    const texto = facturadas[l.id]
+    if (texto === undefined || texto.trim() === '') return null
+    const n = Number(texto)
+    if (!Number.isFinite(n) || n < 0 || n > Number(l.existencia ?? 0)) return null
+    return tresDecimales(n)
+  }
+
+  const guardarFacturadas = (l: LoteFila) => {
+    const n = facturadasNuevas(l)
+    if (n === null) return
+    correr(
+      () => marcarFacturadas(l.id, n),
+      () => setFacturadas(c => ({ ...c, [l.id]: '' })),
+    )
+  }
+
+  const celdaFacturadas = (l: LoteFila) => {
+    const actual = Number(l.existencia_facturada ?? 0)
+    const n = facturadasNuevas(l)
+    const texto = facturadas[l.id] ?? ''
+    const fueraDeRango = texto.trim() !== '' && n === null
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          value={texto}
+          onChange={e => setFacturadas(c => ({ ...c, [l.id]: e.target.value }))}
+          onKeyDown={e => { if (e.key === 'Enter' && n !== null && n !== actual) guardarFacturadas(l) }}
+          type="number"
+          inputMode="numeric"
+          min="0"
+          max={Number(l.existencia ?? 0)}
+          step="1"
+          placeholder={piezas(actual)}
+          aria-label="Piezas facturadas del lote"
+          title={`De ${piezas(l.existencia)} pza, cuántas están facturadas`}
+          className={`w-24 px-3 py-2 text-base border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#003366]/20 focus:border-[#003366] ${
+            fueraDeRango ? 'border-red-300' : 'border-gray-200'
+          }`}
+        />
+        <button
+          type="button"
+          onClick={() => guardarFacturadas(l)}
+          disabled={trabajando || n === null || n === actual || !usuario}
+          className="px-3 py-2 text-sm font-medium text-[#003366] border border-[#003366]/30 rounded-lg hover:bg-[#003366]/5 transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
+        >
+          Guardar
+        </button>
+      </div>
+    )
+  }
+
+  const textoFacturadas = (l: LoteFila) => {
+    const f = Number(l.existencia_facturada ?? 0)
+    const t = Number(l.existencia ?? 0)
+    if (t <= 0) return null
+    return f <= 0
+      ? <span className="text-gray-500">Sin facturar</span>
+      : f >= t
+        ? <span className="text-emerald-700 font-medium">Todas facturadas</span>
+        : <span className="text-gray-700">{piezas(f)} {f === 1 ? 'facturada' : 'facturadas'} · {piezas(t - f)} sin facturar</span>
+  }
+
   // ---- Lote nuevo --------------------------------------------------------
   const [abriendoLote, setAbriendoLote] = useState(false)
   const [nuevo, setNuevo] = useState({
@@ -203,6 +273,8 @@ export default function EditarProducto({
     piezas: '',
     costo: '',
     motivo: MOTIVOS_ENTRADA[0],
+    // Punto 8: '' = todavía no se elige.
+    facturado: '' as '' | 'si' | 'no',
   })
   const setNuevoCampo = (cambios: Partial<typeof nuevo>) => setNuevo(v => ({ ...v, ...cambios }))
 
@@ -215,11 +287,12 @@ export default function EditarProducto({
       piezas: Number(nuevo.piezas),
       costo_unitario: aNumero(nuevo.costo),
       motivo: nuevo.motivo,
+      facturado: nuevo.facturado === 'si',
     }
     correr(
       () => agregarLote(producto.id, entrada),
       () => {
-        setNuevo(v => ({ ...v, lote: '', caducidad: '', piezas: '', costo: '' }))
+        setNuevo(v => ({ ...v, lote: '', caducidad: '', piezas: '', costo: '', facturado: '' }))
         setAbriendoLote(false)
       },
     )
@@ -495,6 +568,11 @@ export default function EditarProducto({
               Captura lo que CONTASTE en el anaquel. El sistema saca la diferencia y la deja
               asentada en el kardex; si cuadra, no registra nada.
             </p>
+            <p className="text-sm text-gray-500 mt-1">
+              En <strong className="font-medium text-gray-700">Facturadas</strong> va cuántas piezas del
+              lote están facturadas. Lo que entra por compra, traslado o importación ya trae su
+              condición; corrígela aquí sólo para el inventario que ya estaba.
+            </p>
           </div>
           <div className="flex items-center gap-3 w-full sm:w-auto">
             <label className="text-sm font-medium text-gray-600">Motivo</label>
@@ -543,6 +621,13 @@ export default function EditarProducto({
                 {l.costo_unitario != null && (
                   <div className="text-sm text-gray-500 mt-1">Costo {pesos(l.costo_unitario)}</div>
                 )}
+                {Number(l.existencia ?? 0) > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                    <span className="text-gray-600">Facturadas:</span>
+                    {celdaFacturadas(l)}
+                    {textoFacturadas(l)}
+                  </div>
+                )}
                 <div className="mt-3 flex items-center gap-3">
                   <input
                     value={contados[l.id] ?? ''}
@@ -577,7 +662,7 @@ export default function EditarProducto({
         </div>
 
         <div className="hidden lg:block overflow-x-auto">
-          <table className="w-full text-base min-w-[900px]">
+          <table className="w-full text-base min-w-[1120px]">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/50">
                 <th className={thCls}>Plaza</th>
@@ -586,6 +671,7 @@ export default function EditarProducto({
                 <th className={thCls}>Ubicación</th>
                 <th className={thCls}>Costo</th>
                 <th className={thCls}>En sistema</th>
+                <th className={thCls}>Facturadas</th>
                 <th className={thCls}>Contaste</th>
                 <th className={thCls}>Diferencia</th>
                 <th className="px-5 py-4" />
@@ -594,7 +680,7 @@ export default function EditarProducto({
             <tbody className="divide-y divide-gray-50">
               {lotes.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="text-center py-20 text-gray-400 text-base">
+                  <td colSpan={10} className="text-center py-20 text-gray-400 text-base">
                     Este producto no tiene existencia en ninguna plaza. Agrega un lote abajo.
                   </td>
                 </tr>
@@ -620,6 +706,16 @@ export default function EditarProducto({
                       }`}>
                         {piezas(l.existencia)}
                       </span>
+                    </td>
+                    <td className="px-5 py-4">
+                      {Number(l.existencia ?? 0) > 0 ? (
+                        <>
+                          {celdaFacturadas(l)}
+                          <div className="text-sm mt-1">{textoFacturadas(l)}</div>
+                        </>
+                      ) : (
+                        <span className="text-sm text-gray-400">—</span>
+                      )}
                     </td>
                     <td className="px-5 py-4">
                       <input
@@ -655,6 +751,12 @@ export default function EditarProducto({
                     Total
                   </td>
                   <td className="px-5 py-4 text-lg font-semibold text-gray-900">{piezas(totalPiezas)}</td>
+                  <td className="px-5 py-4 text-sm text-gray-600 whitespace-nowrap">
+                    {(() => {
+                      const f = lotes.reduce((s, l) => s + Number(l.existencia_facturada ?? 0), 0)
+                      return `${piezas(f)} ${f === 1 ? 'facturada' : 'facturadas'}`
+                    })()}
+                  </td>
                   <td colSpan={3} />
                 </tr>
               </tfoot>
@@ -742,7 +844,19 @@ export default function EditarProducto({
                   className={inputCls}
                 />
               </div>
-              <div className="sm:col-span-2 xl:col-span-3">
+              <div>
+                <label className={labelCls}>¿Entra facturado?</label>
+                <select
+                  value={nuevo.facturado}
+                  onChange={e => setNuevoCampo({ facturado: e.target.value as '' | 'si' | 'no' })}
+                  className={selectCls}
+                >
+                  <option value="">— Elige —</option>
+                  <option value="si">Facturado</option>
+                  <option value="no">Sin facturar</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2 xl:col-span-2">
                 <label className={labelCls}>Motivo</label>
                 <select
                   value={nuevo.motivo}
@@ -758,7 +872,7 @@ export default function EditarProducto({
               <button
                 type="button"
                 onClick={guardarLote}
-                disabled={trabajando || !usuario || !(Number(nuevo.piezas) > 0)}
+                disabled={trabajando || !usuario || !(Number(nuevo.piezas) > 0) || nuevo.facturado === ''}
                 className={btnPrimario}
               >
                 {trabajando ? <ArrowPathIcon className="w-5 h-5 animate-spin" /> : <PlusIcon className="w-5 h-5" />}
