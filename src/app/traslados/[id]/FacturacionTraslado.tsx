@@ -29,10 +29,13 @@ export default function FacturacionTraslado({
   estado,
   facturado,
   factura,
+  origen,
 }: {
   trasladoId: string
   estado: EstadoTraslado
   facturado: boolean | null
+  /** Clave de la plaza de origen: la mercancía va "facturada en GDL". */
+  origen: string | null
   factura: FacturaGuardada | null
 }) {
   const router = useRouter()
@@ -72,7 +75,9 @@ export default function FacturacionTraslado({
     facturado === true ? 'bg-emerald-100 text-emerald-800'
     : facturado === false ? 'bg-amber-100 text-amber-800'
     : 'bg-gray-100 text-gray-600'
-  const textoChip = facturado === true ? 'Viaja facturada' : facturado === false ? 'Viaja sin facturar' : 'Sin indicar'
+  const textoChip = facturado === true
+    ? `Facturada en ${origen ?? 'origen'}`
+    : facturado === false ? 'Viaja sin facturar' : 'Sin indicar'
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-4 sm:p-6 mb-6">
@@ -98,7 +103,7 @@ export default function FacturacionTraslado({
                     : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                 }`}
               >
-                {valor ? 'Facturada' : 'Sin facturar'}
+                {valor ? `Facturada en ${origen ?? 'origen'}` : 'Sin facturar'}
               </button>
             ))}
           </div>

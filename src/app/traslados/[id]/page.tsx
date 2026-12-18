@@ -293,6 +293,7 @@ export default async function TrasladoDetallePage({
         trasladoId={t.id}
         estado={t.estado}
         facturado={t.facturado}
+        origen={origen?.clave ?? null}
         factura={t.factura_uuid ? {
           uuid: t.factura_uuid,
           serie: t.factura_serie,

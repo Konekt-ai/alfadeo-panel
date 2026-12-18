@@ -1,6 +1,7 @@
 'use client'
 
-// Alta rápida de cliente, dentro del cobro.
+// Alta rápida de cliente, dentro del cobro. La misma forma se usa en la
+// pantalla de Clientes para dar de alta sin estar vendiendo.
 //
 // El cliente llega al mostrador y no está registrado: en vez de mandar la
 // venta como "mostrador" o salir a otra pantalla, se captura lo mínimo aquí
@@ -11,28 +12,29 @@
 
 import { useState, useTransition } from 'react'
 import { UserPlusIcon } from '@heroicons/react/20/solid'
-import { tipoClienteLabel } from '@/lib/utils'
-import type { TipoCliente } from '@/lib/types'
 import { crearClienteRapido } from './acciones'
+import CampoTipoCliente from '../clientes/CampoTipoCliente'
 
 type ClienteCreado = NonNullable<Awaited<ReturnType<typeof crearClienteRapido>>['cliente']>
-
-const TIPOS: TipoCliente[] = ['otro', 'medico', 'farmacia', 'clinica', 'hospital', 'distribuidor', 'gobierno']
 
 export default function AltaRapidaCliente({
   nombreInicial,
   sucursalId,
   alGuardar,
   alCancelar,
+  textoGuardar = 'Guardar y usar',
+  textoUsarExistente = 'Usar este cliente',
 }: {
   nombreInicial: string
   sucursalId: string | null
-  alGuardar: (c: ClienteCreado) => void
+  alGuardar: (c: ClienteCreado, yaExistia: boolean) => void
   alCancelar: () => void
+  textoGuardar?: string
+  textoUsarExistente?: string
 }) {
   const [nombre, setNombre] = useState(nombreInicial)
   const [empresa, setEmpresa] = useState('')
-  const [tipo, setTipo] = useState<TipoCliente>('otro')
+  const [tipo, setTipo] = useState('otro')
   const [telefono, setTelefono] = useState('')
   const [correo, setCorreo] = useState('')
   const [rfc, setRfc] = useState('')
@@ -53,7 +55,7 @@ export default function AltaRapidaCliente({
       )
       if (r.error) { setError(r.error); return }
       if (r.existente) { setExistente(r.existente); setPorRfc(!!r.porRfc); return }
-      if (r.cliente) alGuardar(r.cliente)
+      if (r.cliente) alGuardar(r.cliente, false)
     })
   }
 
@@ -91,9 +93,7 @@ export default function AltaRapidaCliente({
         </div>
         <div>
           <label className={labelCls}>Tipo</label>
-          <select value={tipo} onChange={e => setTipo(e.target.value as TipoCliente)} className={inputCls + ' bg-white'}>
-            {TIPOS.map(t => <option key={t} value={t}>{tipoClienteLabel(t)}</option>)}
-          </select>
+          <CampoTipoCliente valor={tipo} alCambiar={setTipo} className={inputCls} />
         </div>
         <div>
           <label className={labelCls}>WhatsApp</label>
@@ -153,10 +153,10 @@ export default function AltaRapidaCliente({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => alGuardar(existente)}
+              onClick={() => alGuardar(existente, true)}
               className="flex-1 sm:flex-none px-4 py-2.5 bg-[#003366] text-white text-base font-medium rounded-lg hover:bg-[#002244] transition-colors"
             >
-              Usar este cliente
+              {textoUsarExistente}
             </button>
             {!porRfc && (
               <button
@@ -185,7 +185,7 @@ export default function AltaRapidaCliente({
             disabled={guardando || !nombre.trim()}
             className="flex-1 sm:flex-none px-5 py-2.5 bg-[#003366] text-white text-base font-medium rounded-lg hover:bg-[#002244] disabled:opacity-50 transition-colors"
           >
-            {guardando ? 'Guardando…' : 'Guardar y usar'}
+            {guardando ? 'Guardando…' : textoGuardar}
           </button>
           <button
             type="button"

@@ -171,7 +171,7 @@ export default async function TrasladosPage({
     r.facturado === null ? null : (
       <div className={`inline-block text-xs font-semibold px-2 py-0.5 rounded mt-1.5 whitespace-nowrap ${
         r.facturado ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-        {r.facturado ? `Facturada${r.factura ? ` · ${r.factura}` : ' · sin XML'}` : 'Sin facturar'}
+        {r.facturado ? `Facturada en ${clave(r.origen_id)}${r.factura ? ` · ${r.factura}` : ' · sin XML'}` : 'Sin facturar'}
       </div>
     )
 

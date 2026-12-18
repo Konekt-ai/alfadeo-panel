@@ -3,6 +3,8 @@ import { sql } from '@/lib/db'
 import type { Cliente } from '@/lib/types'
 import { tipoClienteLabel, formatDate } from '@/lib/utils'
 import { PhoneIcon, EnvelopeIcon } from '@heroicons/react/20/solid'
+import { resolverSucursal } from '@/lib/usuario'
+import NuevoCliente from './NuevoCliente'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,6 +12,8 @@ export default async function ClientesPage() {
   const { data: clientes, error } = await sql<Cliente>(
     `select * from clientes order by created_at desc`
   )
+  // El cliente nuevo queda de la plaza en la que se está trabajando.
+  const plaza = await resolverSucursal()
 
   type FilaCliente = Cliente & { dias_credito?: number | null }
 
@@ -45,9 +49,12 @@ export default async function ClientesPage() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8">
-      <div className="mb-6 sm:mb-8">
-        <h1 className="text-2xl font-semibold text-gray-900">Clientes</h1>
-        <p className="text-base text-gray-500 mt-1">{clientes.length} registrados</p>
+      <div className="mb-6 sm:mb-8 space-y-4">
+        <div>
+          <h1 className="text-2xl font-semibold text-gray-900">Clientes</h1>
+          <p className="text-base text-gray-500 mt-1">{clientes.length} registrados</p>
+        </div>
+        <NuevoCliente sucursalId={plaza?.id ?? null} />
       </div>
 
       {error && (

@@ -51,6 +51,21 @@ const FACTURACION: { valor: string; label: string; ayuda: string }[] = [
   { valor: 'sin_facturar', label: 'Sin facturar', ayuda: 'sólo las piezas sin factura' },
 ]
 
+// Lo que no se vende: mercancía parada. Un lote entra si lleva al menos
+// esos días en la plaza y su producto no se ha vendido ahí en ese tiempo.
+// Venta = una venta del punto de venta o una salida manual capturada como
+// venta o entrega a cliente. El cliente no ha fijado el plazo: se ofrecen
+// tres.
+const SIN_VENTA: { valor: string; label: string; ayuda: string }[] = [
+  { valor: '30', label: '30 días', ayuda: 'con existencia y sin venderse en 30 días' },
+  { valor: '60', label: '60 días', ayuda: 'con existencia y sin venderse en 60 días' },
+  { valor: '90', label: '90 días', ayuda: 'con existencia y sin venderse en 90 días' },
+]
+
+// Qué movimiento cuenta como venta, para "no se vende" y "última venta".
+const ES_VENTA = `(mv.tipo = 'venta'
+  or (mv.tipo = 'salida' and (mv.motivo ilike 'Venta mostrador%' or mv.motivo ilike 'Entrega a cliente%')))`
+
 const CODIGOS: { valor: string; label: string; ayuda: string }[] = [
   { valor: 'con', label: 'Con código', ayuda: 'se puede escanear en el mostrador' },
   { valor: 'sin', label: 'Sin código', ayuda: 'la pistola no lo encuentra' },
@@ -68,6 +83,7 @@ interface Filtros {
   categoria?: string
   laboratorio?: string
   facturacion?: string
+  sin_venta?: string
 }
 
 interface FilaInventario {
@@ -77,6 +93,10 @@ interface FilaInventario {
   /** Del lote completo, sin importar el filtro. */
   existencia_total: number | null
   facturadas: number | null
+  /** Plaza donde se facturaron las piezas que llegaron por traslado ("GDL"). */
+  facturado_en: string | null
+  /** Última venta del producto en esa plaza. null = nunca se ha vendido ahí. */
+  ultima_venta: string | null
   ubicacion: string | null
   lote: string | null
   caducidad: string | null
@@ -188,6 +208,15 @@ function construirFiltros(f: Filtros, conEstado: boolean) {
     if (f.existencia === 'bajo_minimo')
       cond.push('coalesce(p.stock_minimo, 0) > 0 and tp.total <= p.stock_minimo')
 
+    if (f.sin_venta) {
+      const desde = `current_date - ${ph(Number(f.sin_venta))}::int`
+      cond.push(`${piezasDe('i', f.facturacion)} > 0`)
+      // Que no sea mercancía que acaba de llegar: el lote lleva esos días.
+      cond.push(`coalesce((select min(mi.created_at) from movimientos_inventario mi where mi.inventario_id = i.id),
+                          i.actualizado_at, now())::date <= ${desde}`)
+      cond.push(`(uv.fecha is null or uv.fecha::date < ${desde})`)
+    }
+
     if (f.codigo === 'con') cond.push(`${COD} is not null`)
     if (f.codigo === 'sin') cond.push(`${COD} is null`)
   }
@@ -203,7 +232,7 @@ export default async function InventarioPage({
   searchParams: Promise<{
     q?: string; ubicacion?: string; sucursal?: string; estado?: string
     existencia?: string; codigo?: string; categoria?: string; laboratorio?: string
-    vence?: string; facturacion?: string
+    vence?: string; facturacion?: string; sin_venta?: string
   }>
 }) {
   const params = await searchParams
@@ -234,6 +263,7 @@ export default async function InventarioPage({
     categoria:   limpio(params.categoria),
     laboratorio: limpio(params.laboratorio),
     facturacion: deLista(limpio(params.facturacion), FACTURACION.map(x => x.valor)),
+    sin_venta:   deLista(limpio(params.sin_venta), SIN_VENTA.map(x => x.valor)),
   }
   const EXI = piezasDe('i', f.facturacion)
 
@@ -250,6 +280,8 @@ export default async function InventarioPage({
               ${EXI}                    as existencia,
               i.existencia              as existencia_total,
               least(greatest(coalesce(i.existencia_facturada, 0), 0), greatest(coalesce(i.existencia, 0), 0)) as facturadas,
+              uv.fecha::text            as ultima_venta,
+              fe.origen                 as facturado_en,
               i.ubicacion,
               coalesce(i.lote, p.lote)  as lote,
               ${CAD}                    as caducidad,
@@ -283,6 +315,25 @@ export default async function InventarioPage({
             where x.producto_id = i.producto_id
               and x.sucursal_id is not distinct from i.sucursal_id
          ) tp on true
+         -- Cuándo se vendió por última vez este producto en esta plaza.
+         left join lateral (
+           select max(mv.created_at) as fecha
+             from movimientos_inventario mv
+            where mv.producto_id = i.producto_id
+              and mv.sucursal_id = i.sucursal_id
+              and ${ES_VENTA}
+         ) uv on true
+         -- Si sus facturadas llegaron en un traslado facturado, de qué plaza
+         -- salieron facturadas ("facturado en GDL").
+         left join lateral (
+           select string_agg(distinct so.clave, ', ') as origen
+             from movimientos_inventario mt
+             join traslados  t  on t.id = mt.referencia_id
+             join sucursales so on so.id = t.origen_id
+            where mt.inventario_id = i.id
+              and mt.tipo = 'traslado_entrada'
+              and mt.cantidad_facturada > 0
+         ) fe on true
          ${lista.where}
         -- Dentro de cada producto, los lotes en cero van al final del desglose.
         -- Que el PRODUCTO agotado se vaya al final se hace al agrupar, abajo.
@@ -410,13 +461,14 @@ export default async function InventarioPage({
     if (llave === 'existencia') return EXISTENCIAS.find(e => e.valor === v)?.label ?? v
     if (llave === 'codigo')     return CODIGOS.find(c => c.valor === v)?.label ?? v
     if (llave === 'facturacion') return FACTURACION.find(x => x.valor === v)?.label ?? v
+    if (llave === 'sin_venta')   return `${v} días`
     return v
   }
 
   const NOMBRES: Record<keyof Filtros, string> = {
     q: 'Búsqueda', sucursal: 'Plaza', ubicacion: 'Ubicación', estado: 'Estado',
     existencia: 'Existencia', codigo: 'Código', categoria: 'Categoría',
-    laboratorio: 'Laboratorio', facturacion: 'Facturación',
+    laboratorio: 'Laboratorio', facturacion: 'Facturación', sin_venta: 'Sin venderse en',
   }
 
   const activos = (Object.keys(NOMBRES) as (keyof Filtros)[])
@@ -556,6 +608,14 @@ export default async function InventarioPage({
                 </span>
               )}
             </span>
+            {/* Con el filtro de "no se vende": desde cuándo está parado. */}
+            {f.sin_venta && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-700 whitespace-nowrap">
+                {l.ultima_venta
+                  ? `última venta ${new Date(l.ultima_venta).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })}`
+                  : `nunca vendido en ${l.sucursal_clave ?? 'esta plaza'}`}
+              </span>
+            )}
             {/* Sin filtro: cuántas del lote son facturadas (punto 11). */}
             {!f.facturacion && Number(l.facturadas ?? 0) > 0 && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-violet-50 text-violet-700 whitespace-nowrap"
@@ -563,6 +623,13 @@ export default async function InventarioPage({
                 {Number(l.facturadas) >= Number(l.existencia_total ?? 0)
                   ? 'facturado'
                   : `${Number(l.facturadas).toLocaleString('es-MX')} ${Number(l.facturadas) === 1 ? 'facturada' : 'facturadas'}`}
+                {l.facturado_en && ` en ${l.facturado_en}`}
+              </span>
+            )}
+            {/* Con el filtro Facturado: de qué plaza vienen facturadas. */}
+            {f.facturacion === 'facturado' && l.facturado_en && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-violet-50 text-violet-700 whitespace-nowrap">
+                facturado en {l.facturado_en}
               </span>
             )}
           </div>
@@ -653,6 +720,7 @@ export default async function InventarioPage({
           {f.existencia && <input type="hidden" name="existencia" value={f.existencia} />}
           {f.codigo     && <input type="hidden" name="codigo"     value={f.codigo} />}
           {f.facturacion && <input type="hidden" name="facturacion" value={f.facturacion} />}
+          {f.sin_venta && <input type="hidden" name="sin_venta" value={f.sin_venta} />}
 
           <BuscadorInventario valor={f.q ?? ''} />
 
@@ -721,6 +789,19 @@ export default async function InventarioPage({
               <a key={e.valor} href={alternar('existencia', e.valor)} title={e.ayuda}
                 className={`${CHIP} ${f.existencia === e.valor ? CHIP_AZUL : CHIP_OFF}`}>
                 {e.label}
+              </a>
+            ))}
+          </div>
+        </div>
+
+        {/* Lo que no se vende (mercancía parada). */}
+        <div className={FILA_CHIPS}>
+          <span className={ROTULO}>No se vende en</span>
+          <div className={CHIPS}>
+            {SIN_VENTA.map(x => (
+              <a key={x.valor} href={alternar('sin_venta', x.valor)} title={x.ayuda}
+                className={`${CHIP} ${f.sin_venta === x.valor ? 'bg-rose-600 text-white border-rose-600' : CHIP_OFF}`}>
+                {x.label}
               </a>
             ))}
           </div>

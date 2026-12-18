@@ -1,4 +1,9 @@
-export type TipoCliente = 'hospital' | 'clinica' | 'farmacia' | 'gobierno' | 'distribuidor' | 'medico' | 'otro'
+// Los del menú, más los que se escriban a mano: la columna es texto libre
+// desde la migración 2026-12-18-tipo-cliente-libre.
+export type TipoCliente = string
+
+/** Las opciones fijas del menú de tipo de cliente, en el orden en que salen. */
+export const TIPOS_CLIENTE = ['hospital', 'clinica', 'farmacia', 'medico', 'distribuidor', 'gobierno', 'otro'] as const
 export type CanalOrigen = 'whatsapp' | 'web'
 export type EstadoSolicitud = 'nueva' | 'en_revision' | 'cotizada' | 'enviada' | 'aceptada' | 'rechazada' | 'facturada' | 'cancelada'
 export type UrgenciaTipo = 'normal' | 'urgente' | 'programada'

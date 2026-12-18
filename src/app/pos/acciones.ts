@@ -14,7 +14,8 @@ import { revalidatePath } from 'next/cache'
 import { sql, uno, qx } from '@/lib/db'
 import { fijarUsuario, fijarSucursal } from '@/lib/usuario'
 import { fechaEntregaEstimada, fechaISO, textoEntrega } from '@/lib/entrega'
-import type { ProductoPOS, TipoCliente, FormaPago } from '@/lib/types'
+import { TIPOS_CLIENTE, type ProductoPOS, type TipoCliente, type FormaPago } from '@/lib/types'
+import { tipoClienteLabel } from '@/lib/utils'
 
 // Un código de barras de producto trae entre 8 y 14 dígitos (EAN-8, UPC-A,
 // EAN-13, ITF-14). Es lo único que se puede pegar a un producto.
@@ -309,7 +310,32 @@ export interface ClienteNuevo {
   razon_social: string | null
 }
 
-const TIPOS_CLIENTE: TipoCliente[] = ['hospital', 'clinica', 'farmacia', 'gobierno', 'distribuidor', 'medico', 'otro']
+/**
+ * El tipo como se guarda. Si escribieron el nombre de una opción del menú
+ * ("Clínica", "HOSPITAL") se guarda esa opción; si es otro, tal cual lo
+ * escribieron, con espacios limpios. Vacío = 'otro'.
+ */
+function normalizarTipo(v: string | null | undefined): string {
+  const t = (v ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)
+  if (!t) return 'otro'
+  const sinAcentos = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const fijo = TIPOS_CLIENTE.find(k => k === sinAcentos(t) || sinAcentos(tipoClienteLabel(k)) === sinAcentos(t))
+  return fijo ?? t
+}
+
+/**
+ * Los tipos que ya se han escrito a mano, para ofrecerlos en el menú junto
+ * a los fijos y que no se escriba "Aseguradora" de tres formas distintas.
+ */
+export async function tiposClienteEscritos(): Promise<string[]> {
+  const { data } = await sql<{ tipo: string }>(
+    `select distinct btrim(tipo) as tipo from clientes
+      where tipo is not null and btrim(tipo) <> '' and not (tipo = any($1::text[]))
+      order by 1`,
+    [TIPOS_CLIENTE as unknown as string[]]
+  )
+  return data.map(r => r.tipo)
+}
 
 /**
  * Alta rápida desde el cobro: el cliente no está registrado y se da de alta
@@ -333,7 +359,7 @@ export async function crearClienteRapido(
   // de cobranza y así se compara contra los que ya existen.
   const telefono = (datos.telefono_wa ?? '').replace(/\D/g, '') || null
   const correo = limpio(datos.correo)?.toLowerCase() ?? null
-  const tipo = TIPOS_CLIENTE.includes(datos.tipo) ? datos.tipo : 'otro'
+  const tipo = normalizarTipo(datos.tipo)
   const rfc = normalizarRfc(datos.rfc)
   const razonSocial = limpio(datos.razon_social)?.toUpperCase() ?? null
 
@@ -371,7 +397,7 @@ export async function crearClienteRapido(
     const [nuevo] = await qx<ClienteFila>(
       `insert into clientes (nombre, empresa, tipo, telefono_wa, correo, rfc, razon_social, sucursal_id,
                              dias_credito, limite_credito, requiere_factura)
-       values ($1, $2, $3::tipo_cliente, $4, $5, $6, $7, $8::uuid, 0, 0, false)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::uuid, 0, 0, false)
        returning ${COLUMNAS_CLIENTE}`,
       [nombre, empresa, tipo, telefono, correo, rfc, razonSocial, sucursalId || null]
     )

@@ -37,7 +37,7 @@ export function urgenciaColor(u: UrgenciaTipo) {
 
 export function tipoClienteLabel(t: TipoCliente | null) {
   if (!t) return '—'
-  const map: Record<TipoCliente, string> = {
+  const map: Record<string, string> = {
     hospital: 'Hospital', clinica: 'Clínica', farmacia: 'Farmacia',
     gobierno: 'Gobierno', distribuidor: 'Distribuidor', medico: 'Médico', otro: 'Otro',
   }

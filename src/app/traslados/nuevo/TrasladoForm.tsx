@@ -87,9 +87,10 @@ export default function TrasladoForm({
   const [notas, setNotas] = useState('')
   const [enviarAhora, setEnviarAhora] = useState(false)
 
-  // Punto 6: si viaja facturada se elige a propósito, no hay valor por
-  // omisión. La factura es opcional aquí: se puede ligar después.
-  const [facturado, setFacturado] = useState<boolean | null>(null)
+  // Punto 6: casi todo lo que sale de GDL a MTY va facturado en GDL, así que
+  // viene marcado; lo poco que va sin facturar se cambia a mano. La factura
+  // es opcional aquí: se puede ligar después.
+  const [facturado, setFacturado] = useState<boolean | null>(true)
   const [factura, setFactura] = useState<{ xml: string; datos: DatosCfdi } | null>(null)
   const [errorFactura, setErrorFactura] = useState<string | null>(null)
   const inputFactura = useRef<HTMLInputElement>(null)
@@ -399,7 +400,7 @@ export default function TrasladoForm({
                   : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
               }`}
             >
-              {valor ? 'Facturada' : 'Sin facturar'}
+              {valor ? `Facturada${origen ? ` en ${origen.clave}` : ''}` : 'Sin facturar'}
             </button>
           ))}
         </div>

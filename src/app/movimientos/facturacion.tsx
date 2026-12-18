@@ -147,6 +147,10 @@ const piezasFacturadas = (m: MovimientoConFactura, etiquetaFacturado: boolean) =
   )
 }
 
+// Un traslado facturado se factura en la plaza de origen: "Facturado en GDL".
+const textoSi = (m: MovimientoConFactura) =>
+  m.fact_doc === 'traslado' && m.mov_origen ? `Facturado en ${m.mov_origen}` : 'Facturado'
+
 const ETIQUETA_SI = 'inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-emerald-100 text-emerald-800'
 const ETIQUETA_NO = 'inline-block font-semibold px-2.5 py-1 rounded-md whitespace-nowrap bg-amber-100 text-amber-800'
 
@@ -199,7 +203,7 @@ export const facturacion = (m: MovimientoConFactura) => {
     return (
       <div className="text-sm">
         <span className={ETIQUETA_SI}>
-          Facturado
+          {textoSi(m)}
         </span>
         {piezasFacturadas(m, true)}
         <div className="text-gray-500 mt-1">Falta ligar la factura</div>
@@ -224,7 +228,7 @@ export const facturacion = (m: MovimientoConFactura) => {
   return (
     <div className="text-sm">
       <span className={ETIQUETA_SI}>
-        Facturado
+        {textoSi(m)}
       </span>
       {piezasFacturadas(m, true)}
       <div className="text-gray-700 mt-1 break-words">
